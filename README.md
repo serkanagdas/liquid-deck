@@ -157,7 +157,7 @@ ADB isteğe bağlıdır ve yalnızca sınırlı senaryolar içindir: port açama
 | `src/audio.rs` | Audio output/app mixer via `pactl` on Linux, Core Audio COM on Windows (endpoint switching), `SwitchAudioSource` + AppleScript on macOS. |
 | `src/obs.rs` | Minimal obs-websocket v5 client: hello, SHA-256 challenge auth, request/response, allow-listed operations. |
 | `src/sounds.rs` | Sound library discovery, path confinement, built-in clips and platform playback. |
-| `src/media.rs` | Now-playing snapshot and cover art from GSMTC (Windows), `playerctl` (Linux) or AppleScript (macOS), with idle-aware polling. |
+| `src/media.rs` | Now-playing snapshot and cover art from GSMTC (Windows), `playerctl` (Linux, following the playing player) or AppleScript (macOS), with idle-aware polling. |
 | `web/index.html` | Dashboard markup, board switcher, editor/mixer sheets, SVG icon sprite, accessible controls. |
 | `web/style.css` | Liquid Glass design system, AMOLED palette, ambient glow, board/editor/mixer sheets, responsive layout. |
 | `web/dashboard.css` | CarPlay-style shell: status strip, three-tab dock, now-playing bar, media page, compact cards and short-viewport rules. |
@@ -561,7 +561,7 @@ Hooks run through the platform shell with an 8-second timeout. They are configur
 
 Accepted commands: `play_pause` (`playpause`, `toggle`), `next`, `previous`, `stop`.
 
-- Linux: `playerctl`, then `xdotool` media keys.
+- Linux: the player currently shown on the panel, then `playerctl`, then `xdotool` media keys.
 - macOS: Apple Music, then Spotify.
 - Windows: `keybd_event` media virtual keys.
 
@@ -571,7 +571,7 @@ Accepted commands: `play_pause` (`playpause`, `toggle`), `next`, `previous`, `st
 {"action":"volume","direction":"up","step":5}
 ```
 
-Directions: `up`, `down`, `mute`, `toggle`. `step` is clamped to 1–50 and defaults to 5.
+Directions: `up`, `down`, `mute`, `toggle`. `step` is clamped to 1–50 and defaults to 5. `up` stops at 100%; PulseAudio/PipeWire over-amplification set by another app is left untouched and still reported by `GET /api/volume`.
 
 - Linux: `pactl`, then `wpctl`, then `amixer`.
 - macOS: AppleScript `output volume`.
@@ -725,6 +725,7 @@ All JSON endpoints return `application/json`. Static files are served from the e
 | `POST` | `/api/state` | token | Set one toggle, or the active board. |
 | `GET` | `/api/audio` | token | Mixer snapshot (outputs + applications). |
 | `POST` | `/api/audio` | token | Change output, volume or mute. |
+| `GET` | `/api/volume` | token | Default-output level and mute state (unclamped, for the media page). |
 | `GET` | `/api/sounds` | token | Soundboard library. |
 | `GET` | `/api/sound?name=…` | token | Stream one clip. |
 | `GET` | `/api/media/art?v=…` | token | Cover art for the current media session (immutable per version). |

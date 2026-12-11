@@ -62,11 +62,15 @@ import com.liquiddeck.app.ui.theme.TextPrimary
 import kotlinx.coroutines.delay
 
 @Composable
-fun MediaPage(ui: UiState, vm: DeckViewModel) {
+fun MediaPage(ui: UiState, vm: DeckViewModel, audio: AudioUi) {
     val media = ui.media
     val artUrl = remember(media?.artVersion, ui.host) {
         media?.artVersion?.takeIf { it > 0 }?.let(vm::artUrl)
     }
+    val output = audio.snapshot?.current
+    val outputVolume = output?.volume
+    val outputMuted = output?.muted == true
+    val supportsVolume = audio.snapshot?.supportsVolume == true
 
     var tick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(media?.playing, media?.title) {
@@ -145,7 +149,13 @@ fun MediaPage(ui: UiState, vm: DeckViewModel) {
 
                     if (!compact) {
                         Spacer(Modifier.height(18.dp))
-                        VolumeBar(onDown = { vm.volumeStep("down") }, onUp = { vm.volumeStep("up") })
+                        VolumeBar(
+                            onDown = { vm.volumeStep("down") },
+                            onUp = { vm.volumeStep("up") },
+                            volume = outputVolume,
+                            muted = outputMuted,
+                            supported = supportsVolume,
+                        )
                     }
 
                     Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
@@ -202,7 +212,13 @@ fun MediaPage(ui: UiState, vm: DeckViewModel) {
 
                 Spacer(Modifier.height(26.dp))
 
-                VolumeBar(onDown = { vm.volumeStep("down") }, onUp = { vm.volumeStep("up") })
+                VolumeBar(
+                    onDown = { vm.volumeStep("down") },
+                    onUp = { vm.volumeStep("up") },
+                    volume = outputVolume,
+                    muted = outputMuted,
+                    supported = supportsVolume,
+                )
 
                 Spacer(Modifier.height(10.dp))
 
@@ -361,7 +377,13 @@ private fun TransportControls(
 }
 
 @Composable
-private fun VolumeBar(onDown: () -> Unit, onUp: () -> Unit) {
+private fun VolumeBar(
+    onDown: () -> Unit,
+    onUp: () -> Unit,
+    volume: Int? = null,
+    muted: Boolean = false,
+    supported: Boolean = false,
+) {
     Row(
         modifier = Modifier
             .widthIn(max = 420.dp)
@@ -377,7 +399,11 @@ private fun VolumeBar(onDown: () -> Unit, onUp: () -> Unit) {
             Icon(Icons.Rounded.VolumeDown, "Sesi azalt", tint = TextMuted)
         }
         Text(
-            "PC ses seviyesi",
+            when {
+                !supported || volume == null -> "PC ses seviyesi"
+                muted -> "PC sesi · Sessiz"
+                else -> "PC sesi · %$volume"
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = TextMuted,
         )

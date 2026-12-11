@@ -329,6 +329,7 @@ async fn run(
         .route("/api/config/reset", post(config_reset_handler))
         .route("/api/state", post(state_handler))
         .route("/api/audio", get(audio_handler).post(audio_action_handler))
+        .route("/api/volume", get(volume_handler))
         .route("/api/sounds", get(sounds_handler))
         .route("/api/sound", get(sound_file_handler))
         .route("/api/media/art", get(media_art_handler))
@@ -455,7 +456,8 @@ async fn action_handler(
             .into_response();
     }
 
-    let outcome = state.executor.execute(request).await;
+    let media_player = state.media.current().map(|snapshot| snapshot.app);
+    let outcome = state.executor.execute(request, media_player).await;
     Json(outcome).into_response()
 }
 
@@ -711,6 +713,35 @@ async fn audio_action_handler(
     match audio::apply(&request.op, &request.id, request.value).await {
         Ok(message) => Json(json!({ "ok": true, "message": message })).into_response(),
         Err(message) => Json(json!({ "ok": false, "message": message })).into_response(),
+    }
+}
+
+/// Lightweight default-output level for the media page. `GET /api/audio`
+/// enumerates every sink and stream; the media footer only needs one number.
+async fn volume_handler(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    if !state.authorized(&headers, query.get("token").map(String::as_str)) {
+        return unauthorized();
+    }
+
+    match audio::output_level().await {
+        Some((volume, muted)) => Json(json!({
+            "ok": true,
+            "supported": true,
+            "volume": volume,
+            "muted": muted,
+        }))
+        .into_response(),
+        None => Json(json!({
+            "ok": true,
+            "supported": false,
+            "volume": null,
+            "muted": false,
+        }))
+        .into_response(),
     }
 }
 
@@ -1025,12 +1056,13 @@ async fn handle_client_text(state: &AppState, text: &str, out: &mpsc::Sender<Str
 
             state.activity.store(now_secs(), Ordering::Relaxed);
             let executor = state.executor.clone();
+            let media_player = state.media.current().map(|snapshot| snapshot.app);
             let out = out.clone();
 
             // Run the action off the socket loop so metrics keep flowing even
             // when a script takes a few seconds.
             tokio::spawn(async move {
-                let outcome = executor.execute(request).await;
+                let outcome = executor.execute(request, media_player).await;
                 let mut payload = serde_json::to_value(&outcome)
                     .unwrap_or_else(|_| json!({ "ok": false, "message": "Serialization error." }));
                 if let Value::Object(map) = &mut payload {

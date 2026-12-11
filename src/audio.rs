@@ -47,6 +47,13 @@ pub async fn snapshot() -> AudioSnapshot {
     platform_snapshot().await
 }
 
+/// Current default-output level and mute state, when the platform exposes it.
+/// Unlike `AudioDevice::volume`, the level is not clamped: PulseAudio/PipeWire
+/// can report over-amplification above 100%.
+pub async fn output_level() -> Option<(u8, bool)> {
+    platform_output_level().await
+}
+
 pub async fn apply(op: &str, id: &str, value: Option<u8>) -> Result<String, String> {
     let op = op.trim().to_ascii_lowercase();
     if !crate::deck::AUDIO_OPS.contains(&op.as_str()) {
@@ -139,6 +146,20 @@ async fn platform_apply(op: &str, id: &str, value: u8) -> Result<String, String>
         }
         other => Err(format!("Unknown audio operation: {other}")),
     }
+}
+
+#[cfg(target_os = "linux")]
+async fn platform_output_level() -> Option<(u8, bool)> {
+    let volume = run("pactl", &["get-sink-volume", "@DEFAULT_SINK@"], 1_500)
+        .await
+        .ok()
+        .and_then(|text| raw_percent(&text))?;
+    let muted = run("pactl", &["get-sink-mute", "@DEFAULT_SINK@"], 1_500)
+        .await
+        .ok()
+        .map(|text| text.trim().to_ascii_lowercase().ends_with("yes"))
+        .unwrap_or(false);
+    Some((volume, muted))
 }
 
 #[cfg(target_os = "linux")]
@@ -328,6 +349,12 @@ pub fn parse_sink_inputs(text: &str) -> Vec<AudioApp> {
 }
 
 fn first_percent(line: &str) -> Option<u8> {
+    raw_percent(line).map(|value| value.min(100))
+}
+
+/// Like `first_percent`, but keeps PulseAudio/PipeWire over-amplification
+/// (values above 100) intact.
+fn raw_percent(line: &str) -> Option<u8> {
     let marker = line.find('%')?;
     let prefix = &line[..marker];
     let digits: String = prefix
@@ -338,7 +365,7 @@ fn first_percent(line: &str) -> Option<u8> {
         .chars()
         .rev()
         .collect();
-    digits.parse::<u8>().ok().map(|value| value.min(100))
+    digits.parse::<u8>().ok()
 }
 
 fn unquote(value: &str) -> String {
@@ -419,6 +446,21 @@ async fn platform_apply(op: &str, id: &str, value: u8) -> Result<String, String>
     }
 }
 
+#[cfg(target_os = "macos")]
+async fn platform_output_level() -> Option<(u8, bool)> {
+    let script = "set v to output volume of (get volume settings)\n\
+                  set m to output muted of (get volume settings)\n\
+                  return (v as text) & \"\\n\" & (m as text)";
+    let output = run("osascript", &["-e", script], 1_500).await.ok()?;
+    let mut lines = output.lines();
+    let volume = lines.next()?.trim().parse::<u8>().ok()?;
+    let muted = lines
+        .next()
+        .map(|line| line.trim() == "true")
+        .unwrap_or(false);
+    Some((volume, muted))
+}
+
 // ---------------------------------------------------------------------------
 // Windows
 // ---------------------------------------------------------------------------
@@ -448,6 +490,13 @@ async fn platform_apply(op: &str, id: &str, value: u8) -> Result<String, String>
         }
         other => Err(format!("Unknown audio operation: {other}")),
     }
+}
+
+#[cfg(target_os = "windows")]
+async fn platform_output_level() -> Option<(u8, bool)> {
+    // Endpoint volume is not read through Core Audio yet; the media page hides
+    // the readout when this returns None.
+    None
 }
 
 /// Core Audio through COM: `IMMDeviceEnumerator` lists the active render
@@ -702,6 +751,13 @@ mod tests {
             Some(0)
         );
         assert_eq!(first_percent("Volume: none"), None);
+    }
+
+    #[test]
+    fn keeps_over_amplified_levels() {
+        let line = "Volume: front-left: 68812 / 105% / 1.23 dB";
+        assert_eq!(raw_percent(line), Some(105));
+        assert_eq!(first_percent(line), Some(100));
     }
 
     #[cfg(target_os = "linux")]

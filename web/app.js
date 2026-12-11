@@ -203,6 +203,7 @@
     mediaPos: $("#mediaPos"),
     mediaDur: $("#mediaDur"),
     mediaBar: $("#mediaBar"),
+    mediaVolume: $("#mediaVolume"),
 
     sysHost: $("#sysHost"),
     sysOs: $("#sysOs"),
@@ -292,10 +293,19 @@
     document.addEventListener("liquid:page", () => {
       if (state.metrics) applyMetrics(state.metrics, { push: false });
       paintMediaProgress();
+      if (mediaPageVisible()) refreshMediaVolume();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && mediaPageVisible()) refreshMediaVolume();
     });
     updateClock();
     setInterval(updateClock, 1000);
     setInterval(paintMediaProgress, 1000);
+    // Only the media page shows the level, so don't spawn pactl on other pages.
+    setInterval(() => {
+      if (mediaPageVisible() && document.visibilityState !== "hidden") refreshMediaVolume();
+    }, 4_000);
+    if (mediaPageVisible()) refreshMediaVolume();
     setConnection("connecting");
 
     const health = await fetch("/api/health", { cache: "no-store" })
@@ -770,7 +780,9 @@
     });
     if (!result || !result.ok) {
       toast((result && result.message) || "Ses denetimi başarısız", "error");
+      return;
     }
+    refreshMediaVolume();
   }
 
   function renderMedia(value) {
@@ -830,8 +842,54 @@
     return `/api/media/art?${params.toString()}`;
   }
 
+  function mediaPageVisible() {
+    return document.body.dataset.page === "media";
+  }
+
+  let mediaVolumeBusy = false;
+  async function refreshMediaVolume() {
+    if (!els.mediaVolume || mediaVolumeBusy) return;
+    mediaVolumeBusy = true;
+    try {
+      const response = await apiRequest("/api/volume");
+      if (!response.ok) return;
+      const data = await response.json().catch(() => null);
+      setMediaVolume(data);
+    } catch {
+      /* keep the last reading; the next poll retries */
+    } finally {
+      mediaVolumeBusy = false;
+    }
+  }
+
+  function setMediaVolume(data) {
+    if (!els.mediaVolume) return;
+    const supported = Boolean(data && data.supported);
+    const volume =
+      supported && data.volume != null && Number.isFinite(Number(data.volume))
+        ? Math.max(0, Math.round(Number(data.volume)))
+        : null;
+    const muted = Boolean(supported && data.muted);
+    if (volume === null) {
+      setText(els.mediaVolume, "—");
+      els.mediaVolume.classList.remove("is-muted", "is-boost");
+      els.mediaVolume.removeAttribute("title");
+      return;
+    }
+    setText(els.mediaVolume, muted ? "Sessiz" : `%${volume}`);
+    els.mediaVolume.classList.toggle("is-muted", muted);
+    els.mediaVolume.classList.toggle("is-boost", !muted && volume > 100);
+    els.mediaVolume.title = muted ? `Ses kapalı · %${volume}` : `PC ses çıkışı · %${volume}`;
+  }
+
+  // Covers load asynchronously. A slow image from the previous track must not
+  // finish after the new one and overwrite it, so each node tracks which load
+  // is still current.
+  const coverLoads = new WeakMap();
   function applyCoverArt(node, url) {
     if (!node) return;
+    const load = (coverLoads.get(node) || 0) + 1;
+    coverLoads.set(node, load);
     if (!url) {
       node.style.backgroundImage = "";
       node.classList.remove("has-art");
@@ -839,10 +897,12 @@
     }
     const image = new Image();
     image.onload = () => {
+      if (coverLoads.get(node) !== load) return;
       node.style.backgroundImage = `url("${url}")`;
       node.classList.add("has-art");
     };
     image.onerror = () => {
+      if (coverLoads.get(node) !== load) return;
       node.style.backgroundImage = "";
       node.classList.remove("has-art");
     };

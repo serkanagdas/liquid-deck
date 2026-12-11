@@ -543,7 +543,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         else -> false
     }
 
-    /** The audio page polls only while it is on screen. */
+    /** The audio and media pages poll the mixer only while on screen. */
     fun setAudioPageVisible(visible: Boolean) {
         if (!visible) {
             audioJob?.cancel()
@@ -616,7 +616,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                     put("step", 5)
                 },
             )
-            if (!result.ok) toast(result.message.ifBlank { "Ses ayarı başarısız." })
+            if (result.ok) refreshAudio()
+            else toast(result.message.ifBlank { "Ses ayarı başarısız." })
         }
     }
 

@@ -151,13 +151,17 @@ impl Executor {
         }
     }
 
-    pub async fn execute(&self, request: ActionRequest) -> ActionOutcome {
+    pub async fn execute(
+        &self,
+        request: ActionRequest,
+        media_player: Option<String>,
+    ) -> ActionOutcome {
         let started = Instant::now();
         let name = request.name();
 
         let result = match request {
             ActionRequest::Key { combo } => key_combo(&combo).await,
-            ActionRequest::Media { command } => media(&command).await,
+            ActionRequest::Media { command } => media(&command, media_player.as_deref()).await,
             ActionRequest::Volume { direction, step } => {
                 volume(&direction, step.unwrap_or(5)).await
             }
@@ -651,9 +655,16 @@ async fn key_combo(combo: &str) -> Result<String, String> {
 }
 
 #[cfg(target_os = "linux")]
-async fn media(command: &str) -> Result<String, String> {
+async fn media(command: &str, player: Option<&str>) -> Result<String, String> {
     let command = media_command(command)?;
-    let playerctl = run("playerctl", &[command], 1_500).await;
+    let playerctl = match player.filter(|name| !name.is_empty()) {
+        Some(player) => match run("playerctl", &["-p", player, command], 1_500).await {
+            Ok(output) => Ok(output),
+            // The player may have closed between the snapshot and the action.
+            Err(_) => run("playerctl", &[command], 1_500).await,
+        },
+        None => run("playerctl", &[command], 1_500).await,
+    };
     if playerctl.is_ok() {
         return Ok(format!("Media: {command}"));
     }
@@ -677,7 +688,7 @@ async fn media(command: &str) -> Result<String, String> {
 }
 
 #[cfg(target_os = "macos")]
-async fn media(command: &str) -> Result<String, String> {
+async fn media(command: &str, _player: Option<&str>) -> Result<String, String> {
     let command = media_command(command)?;
     let verb = match command {
         "play-pause" => "playpause",
@@ -701,7 +712,7 @@ async fn media(command: &str) -> Result<String, String> {
 }
 
 #[cfg(target_os = "windows")]
-async fn media(command: &str) -> Result<String, String> {
+async fn media(command: &str, _player: Option<&str>) -> Result<String, String> {
     let command = media_command(command)?;
     let vk = match command {
         "play-pause" => 0xB3,
@@ -734,6 +745,11 @@ async fn volume(direction: &str, step: u8) -> Result<String, String> {
     }
     let step = step.clamp(1, 50);
     platform_volume(&direction, step).await
+}
+
+/// The panel's volume controls top out at the mixer's 100% scale.
+fn next_volume(current: u8, step: u8) -> u8 {
+    current.saturating_add(step).min(100)
 }
 
 #[cfg(target_os = "linux")]
@@ -773,7 +789,19 @@ async fn platform_volume(direction: &str, step: u8) -> Result<String, String> {
     }
 
     let sign = if direction == "up" { "+" } else { "-" };
-    let pactl_arg = format!("{sign}{step}%");
+    let pactl_arg = if direction == "up" {
+        match audio::output_level().await {
+            // PulseAudio/PipeWire allow over-amplification above 100%; the
+            // panel's controls stay within the 0–100 range the mixer shows.
+            Some((current, _)) if current >= 100 => {
+                return Ok(format!("Volume {current}%"));
+            }
+            Some((current, _)) => format!("{}%", next_volume(current, step)),
+            None => format!("+{step}%"),
+        }
+    } else {
+        format!("-{step}%")
+    };
     if run(
         "pactl",
         &["set-sink-volume", "@DEFAULT_SINK@", &pactl_arg],
@@ -1223,5 +1251,12 @@ mod tests {
     fn truncates_on_char_boundaries() {
         assert_eq!(truncate("abcdef", 3), "abc…");
         assert_eq!(truncate("abc", 3), "abc");
+    }
+
+    #[test]
+    fn volume_steps_stop_at_full_scale() {
+        assert_eq!(next_volume(90, 5), 95);
+        assert_eq!(next_volume(98, 5), 100);
+        assert_eq!(next_volume(100, 5), 100);
     }
 }

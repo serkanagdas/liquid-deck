@@ -77,9 +77,11 @@ fun MainShell(ui: UiState, vm: DeckViewModel) {
     val quota by quotaVm.state.collectAsStateWithLifecycle()
     val audio by vm.audio.collectAsStateWithLifecycle()
 
-    // The audio page is the only consumer of the endpoint list, so it polls
-    // only while it is the visible page.
-    LaunchedEffect(page) { vm.setAudioPageVisible(page == AUDIO_PAGE) }
+    // The media page shows the output level too, so both pages keep the mixer
+    // snapshot fresh while they are the visible page.
+    LaunchedEffect(page) {
+        vm.setAudioPageVisible(page == AUDIO_PAGE || page == MEDIA_PAGE)
+    }
     DisposableEffect(Unit) {
         onDispose { vm.setAudioPageVisible(false) }
     }
@@ -110,7 +112,7 @@ fun MainShell(ui: UiState, vm: DeckViewModel) {
                         artUrl = vm::artUrl,
                     )
 
-                    1 -> MediaPage(ui = ui, vm = vm)
+                    1 -> MediaPage(ui = ui, vm = vm, audio = audio)
 
                     2 -> AudioPage(
                         state = audio,
@@ -136,6 +138,7 @@ fun MainShell(ui: UiState, vm: DeckViewModel) {
 }
 
 private const val PAGE_COUNT = 5
+private const val MEDIA_PAGE = 1
 private const val AUDIO_PAGE = 2
 
 @Composable
