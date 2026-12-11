@@ -77,8 +77,8 @@ fun MainShell(ui: UiState, vm: DeckViewModel) {
     val quota by quotaVm.state.collectAsStateWithLifecycle()
     val audio by vm.audio.collectAsStateWithLifecycle()
 
-    // The media page shows the output level too, so both pages keep the mixer
-    // snapshot fresh while they are the visible page.
+    // The media page shows the active output device too, so both pages keep
+    // the audio/Sonar snapshot fresh while they are the visible page.
     LaunchedEffect(page) {
         vm.setAudioPageVisible(page == AUDIO_PAGE || page == MEDIA_PAGE)
     }
@@ -119,6 +119,20 @@ fun MainShell(ui: UiState, vm: DeckViewModel) {
                         hapticsEnabled = ui.haptics,
                         onRefresh = vm::refreshAudio,
                         onSelect = vm::selectAudio,
+                        sonarCallbacks = remember(vm) {
+                            SonarCallbacks(
+                                onSetMix = vm::sonarSetMix,
+                                onSetVolume = vm::sonarSetVolume,
+                                onToggleMute = vm::sonarToggleMute,
+                                onSetOutput = vm::sonarSetOutput,
+                                onSetInput = vm::sonarSetInput,
+                                onSetChatMix = vm::sonarSetChatMix,
+                                onToggleMode = vm::sonarToggleMode,
+                                onToggleStreamRoute = vm::sonarToggleStreamRoute,
+                                onLoadPresets = vm::sonarLoadPresets,
+                                onSelectPreset = vm::sonarSelectPreset,
+                            )
+                        },
                     )
 
                     3 -> DeckPage(ui = ui, vm = vm)

@@ -155,12 +155,13 @@ ADB isteğe bağlıdır ve yalnızca sınırlı senaryolar içindir: port açama
 | `src/actions.rs` | Action enum, validation, platform backends, script confinement, process timeouts, unit tests. |
 | `src/deck.rs` | `boards.json` model, defaults, normalisation/validation, atomic persistence, `state.json` toggle store. |
 | `src/audio.rs` | Audio output/app mixer via `pactl` on Linux, Core Audio COM on Windows (endpoint switching), `SwitchAudioSource` + AppleScript on macOS. |
+| `src/sonar.rs` | Unofficial SteelSeries GG Sonar local HTTP client (Windows): Classic & Streamer modes, Master/Game/Chat/Media/Aux/Mic volume & mute, output/mic switching, ChatMix, and EQ presets. |
 | `src/obs.rs` | Minimal obs-websocket v5 client: hello, SHA-256 challenge auth, request/response, allow-listed operations. |
 | `src/sounds.rs` | Sound library discovery, path confinement, built-in clips and platform playback. |
 | `src/media.rs` | Now-playing snapshot and cover art from GSMTC (Windows), `playerctl` (Linux, following the playing player) or AppleScript (macOS), with idle-aware polling. |
-| `web/index.html` | Dashboard markup, board switcher, editor/mixer sheets, SVG icon sprite, accessible controls. |
+| `web/index.html` | Dashboard markup, board switcher, audio/Sonar page, editor sheet, SVG icon sprite, accessible controls. |
 | `web/style.css` | Liquid Glass design system, AMOLED palette, ambient glow, board/editor/mixer sheets, responsive layout. |
-| `web/dashboard.css` | CarPlay-style shell: status strip, three-tab dock, now-playing bar, media page, compact cards and short-viewport rules. |
+| `web/dashboard.css` | CarPlay-style shell: status strip, four-tab dock, now-playing bar, media page, audio/Sonar console, compact cards and short-viewport rules. |
 | `web/app.js` | WebSocket client, reconnect/backoff, polling fallback, large hardware readouts, now-playing rendering/actions, configurable boards, action deck, editor, mixer, toasts, lock screen. |
 | `web/icon.svg`, `web/icon-*.png`, `web/noise.png` | Embedded icons and grain texture. |
 | `web/manifest.webmanifest` | Installable PWA metadata. |
@@ -725,6 +726,9 @@ All JSON endpoints return `application/json`. Static files are served from the e
 | `POST` | `/api/state` | token | Set one toggle, or the active board. |
 | `GET` | `/api/audio` | token | Mixer snapshot (outputs + applications). |
 | `POST` | `/api/audio` | token | Change output, volume or mute. |
+| `GET` | `/api/sonar` | token | SteelSeries GG Sonar snapshot (channels, outputs/inputs, ChatMix, active EQ presets, Classic/Streamer mode). |
+| `POST` | `/api/sonar` | token | Control Sonar volume, mute, output/mic routing, ChatMix, EQ preset or Classic/Streamer mode. |
+| `GET` | `/api/sonar/presets` | token | List SteelSeries Sonar EQ presets (optionally filtered by `?channel=`). |
 | `GET` | `/api/volume` | token | Default-output level and mute state (unclamped, for the media page). |
 | `GET` | `/api/sounds` | token | Soundboard library. |
 | `GET` | `/api/sound?name=…` | token | Stream one clip. |

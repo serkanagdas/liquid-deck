@@ -54,6 +54,10 @@ windows-future = "0.3"
 # The interface macro in windows-core expands to `::windows_core::…` paths, so
 # the crate has to be a direct dependency to define a custom COM interface.
 windows-core = "0.62"
+# SteelSeries GG / Sonar local web API client: uses Windows SChannel via
+# native-tls for the self-signed localhost `/subApps` discovery call.
+ureq = { version = "2", default-features = false, features = ["native-tls"] }
+native-tls = "0.2"
 
 [profile.release]
 opt-level = "z"     # optimise for size

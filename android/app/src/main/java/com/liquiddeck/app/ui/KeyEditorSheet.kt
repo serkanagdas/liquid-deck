@@ -65,6 +65,7 @@ private val EDITOR_ACTIONS = listOf(
     "script",
     "obs",
     "audio",
+    "sonar",
     "board",
     "panel",
     "discord_mute",
@@ -85,6 +86,7 @@ private fun actionLabel(action: String): String = when (action) {
     "script" -> "Betik çalıştır"
     "obs" -> "OBS"
     "audio" -> "Ses mikseri"
+    "sonar" -> "SteelSeries Sonar"
     "board" -> "Pano değiştir"
     "panel" -> "Panel aç"
     "discord_mute" -> "Discord · mikrofon"
@@ -215,7 +217,17 @@ fun KeyEditorSheet(
                                 selected = draft.action == action,
                                 modifier = Modifier.weight(1f),
                             ) {
-                                onUpdate { it.copy(action = action, value = "", arg = "") }
+                                val defaultVal = when (action) {
+                                    "media" -> "play_pause"
+                                    "volume" -> "up"
+                                    "launch" -> "terminal"
+                                    "obs" -> "record_toggle"
+                                    "audio" -> "output"
+                                    "sonar" -> "output"
+                                    "panel" -> "settings"
+                                    else -> ""
+                                }
+                                onUpdate { it.copy(action = action, value = defaultVal, arg = "") }
                             }
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -456,6 +468,43 @@ private fun ActionFields(
                     onValueChange = { value -> onUpdate { it.copy(arg = value.take(160)) } },
                 )
             }
+        }
+
+        "sonar" -> {
+            val op = draft.value.ifBlank { "output" }
+            ChoiceChips(
+                options = listOf(
+                    "output" to "Çıkış değiştir",
+                    "input" to "Mikrofon",
+                    "mute" to "Kanal sessiz",
+                    "volume" to "Seviye (%)",
+                    "volume_up" to "Ses artır",
+                    "volume_down" to "Ses azalt",
+                    "chat_mix" to "ChatMix",
+                    "preset" to "EQ Preset",
+                    "mode" to "Mod değiştir",
+                ),
+                selected = op,
+            ) { value -> onUpdate { it.copy(value = value) } }
+            Spacer(Modifier.height(10.dp))
+            EditorField(
+                label = "Kanal / hedef",
+                value = draft.arg,
+                placeholder = when (op) {
+                    "output" -> "all:Arctis veya media:Speakers"
+                    "input" -> "Mikrofon adı veya kimliği"
+                    "preset" -> "game:Valorant veya preset ID"
+                    "chat_mix" -> "-50 (Game) · 0 · 50 (Chat)"
+                    "mode" -> "toggle · classic · stream"
+                    else -> "master · game · chat · media · aux · mic"
+                },
+                onValueChange = { value -> onUpdate { it.copy(arg = value.take(160)) } },
+            )
+            if (op == "volume" || op == "volume_up" || op == "volume_down") {
+                Spacer(Modifier.height(10.dp))
+                StepChips(draft.amount) { amount -> onUpdate { it.copy(amount = amount) } }
+            }
+            Hint("Çıkış veya preset için adın bir kısmı yeterlidir (örn. all:Headphones, game:Default).")
         }
 
         "board" -> {

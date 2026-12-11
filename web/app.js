@@ -43,6 +43,7 @@
     "sound",
     "obs",
     "audio",
+    "sonar",
     "board",
     "panel",
     "none",
@@ -63,6 +64,7 @@
     sound: "Play sound",
     obs: "OBS WebSocket",
     audio: "Audio mixer",
+    sonar: "SteelSeries Sonar",
     board: "Switch board",
     panel: "Open panel",
     none: "No action",
@@ -95,6 +97,17 @@
     "test",
   ];
   const AUDIO_OPS = ["output", "volume", "mute", "app_volume", "app_mute"];
+  const SONAR_OPS = [
+    ["output", "Çıkış cihazı değiştir"],
+    ["input", "Mikrofon cihazı değiştir"],
+    ["mute", "Kanal sessiz (aç/kapat)"],
+    ["volume", "Kanal sesi ayarla (%)"],
+    ["volume_up", "Kanal sesini artır"],
+    ["volume_down", "Kanal sesini azalt"],
+    ["chat_mix", "ChatMix dengesi"],
+    ["preset", "EQ / Preset seç"],
+    ["mode", "Classic / Streamer modu"],
+  ];
 
   const ICON_NAMES = [
     "bolt",
@@ -203,7 +216,9 @@
     mediaPos: $("#mediaPos"),
     mediaDur: $("#mediaDur"),
     mediaBar: $("#mediaBar"),
-    mediaVolume: $("#mediaVolume"),
+    mediaSourceInline: $("#mediaSourceInline"),
+    mediaOutput: $("#mediaOutput"),
+    mediaOutputName: $("#mediaOutputName"),
 
     sysHost: $("#sysHost"),
     sysOs: $("#sysOs"),
@@ -226,6 +241,17 @@
     audioBody: $("#audioBody"),
     audioRefresh: $("#audioRefresh"),
     audioClose: $("#audioClose"),
+    audioPage: $("#audioPage"),
+    audioEyebrow: $("#audioEyebrow"),
+    audioPageTitle: $("#audioPageTitle"),
+    audioPageBody: $("#audioPageBody"),
+    audioPageRefresh: $("#audioPageRefresh"),
+    sonarModeBtn: $("#sonarModeBtn"),
+    sonarPickerDialog: $("#sonarPickerDialog"),
+    sonarPickerEyebrow: $("#sonarPickerEyebrow"),
+    sonarPickerTitle: $("#sonarPickerTitle"),
+    sonarPickerSearch: $("#sonarPickerSearch"),
+    sonarPickerList: $("#sonarPickerList"),
 
     lock: $("#lock"),
     lockForm: $("#lockForm"),
@@ -293,19 +319,26 @@
     document.addEventListener("liquid:page", () => {
       if (state.metrics) applyMetrics(state.metrics, { push: false });
       paintMediaProgress();
-      if (mediaPageVisible()) refreshMediaVolume();
+      if (mediaPageVisible()) refreshMediaOutput();
+      if (audioPageVisible()) loadAudio(true);
     });
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && mediaPageVisible()) refreshMediaVolume();
+      if (document.visibilityState === "visible") {
+        if (mediaPageVisible()) refreshMediaOutput();
+        if (audioPageVisible()) loadAudio(false);
+      }
     });
     updateClock();
     setInterval(updateClock, 1000);
     setInterval(paintMediaProgress, 1000);
-    // Only the media page shows the level, so don't spawn pactl on other pages.
     setInterval(() => {
-      if (mediaPageVisible() && document.visibilityState !== "hidden") refreshMediaVolume();
+      if (mediaPageVisible() && document.visibilityState !== "hidden") refreshMediaOutput();
+      if (audioPageVisible() && document.visibilityState !== "hidden" && !audioState.dragging) {
+        loadAudio(false);
+      }
     }, 4_000);
-    if (mediaPageVisible()) refreshMediaVolume();
+    if (mediaPageVisible()) refreshMediaOutput();
+    if (audioPageVisible()) loadAudio(true);
     setConnection("connecting");
 
     const health = await fetch("/api/health", { cache: "no-store" })
@@ -734,12 +767,6 @@
         runMediaCommand(command.dataset.media);
         return;
       }
-      const volume = event.target.closest("[data-volume]");
-      if (volume) {
-        event.preventDefault();
-        runVolume(volume.dataset.volume);
-        return;
-      }
       if (event.target.closest("#nowBarOpen")) {
         if (window.LiquidDashboard) window.LiquidDashboard.navigate("media");
       }
@@ -769,20 +796,6 @@
       }
       toast((result && result.message) || "Medya denetimi başarısız", "error");
     }
-  }
-
-  async function runVolume(direction) {
-    vibrate(8);
-    const result = await sendAction({
-      action: "volume",
-      direction: direction === "down" ? "down" : "up",
-      step: 5,
-    });
-    if (!result || !result.ok) {
-      toast((result && result.message) || "Ses denetimi başarısız", "error");
-      return;
-    }
-    refreshMediaVolume();
   }
 
   function renderMedia(value) {
@@ -818,6 +831,9 @@
     setText(els.mediaArtist, has ? artist || "Bilinmeyen sanatçı" : "Bir uygulamada müzik başlatın");
     setText(els.mediaAlbum, album);
     setText(els.mediaSource, app || "PC");
+    if (els.mediaSourceInline) {
+      setText(els.mediaSourceInline, has ? app || "Medya" : "Kaynak bekleniyor");
+    }
     els.mediaAlbum.hidden = !album;
 
     const artVersion = has && Number(snapshot.art_version) ? Number(snapshot.art_version) : 0;
@@ -846,40 +862,44 @@
     return document.body.dataset.page === "media";
   }
 
-  let mediaVolumeBusy = false;
-  async function refreshMediaVolume() {
-    if (!els.mediaVolume || mediaVolumeBusy) return;
-    mediaVolumeBusy = true;
+  let mediaOutputBusy = false;
+  async function refreshMediaOutput() {
+    if (!els.mediaOutput || mediaOutputBusy) return;
+    mediaOutputBusy = true;
     try {
-      const response = await apiRequest("/api/volume");
-      if (!response.ok) return;
-      const data = await response.json().catch(() => null);
-      setMediaVolume(data);
+      const sonarRes = await apiRequest("/api/sonar").catch(() => null);
+      const sonar =
+        sonarRes && sonarRes.ok ? await sonarRes.json().catch(() => null) : null;
+      if (sonar && sonar.available) {
+        audioState.sonar = sonar;
+        const activeName =
+          (sonar.outputs || []).find((d) => d.id === sonar.active_output_id)?.name ||
+          (sonar.channels || []).find((c) => c.id === "media")?.device_name ||
+          (sonar.channels || []).find((c) => c.id === "game")?.device_name ||
+          (sonar.active_output_mixed ? "Sonar · Karışık" : "");
+        setMediaOutput(activeName);
+      } else {
+        const audioRes = await apiRequest("/api/audio").catch(() => null);
+        const snap =
+          audioRes && audioRes.ok ? await audioRes.json().catch(() => null) : null;
+        const current =
+          snap && Array.isArray(snap.devices)
+            ? snap.devices.find((d) => d.is_default)
+            : null;
+        setMediaOutput(current ? current.description : "");
+      }
     } catch {
       /* keep the last reading; the next poll retries */
     } finally {
-      mediaVolumeBusy = false;
+      mediaOutputBusy = false;
     }
   }
 
-  function setMediaVolume(data) {
-    if (!els.mediaVolume) return;
-    const supported = Boolean(data && data.supported);
-    const volume =
-      supported && data.volume != null && Number.isFinite(Number(data.volume))
-        ? Math.max(0, Math.round(Number(data.volume)))
-        : null;
-    const muted = Boolean(supported && data.muted);
-    if (volume === null) {
-      setText(els.mediaVolume, "—");
-      els.mediaVolume.classList.remove("is-muted", "is-boost");
-      els.mediaVolume.removeAttribute("title");
-      return;
-    }
-    setText(els.mediaVolume, muted ? "Sessiz" : `%${volume}`);
-    els.mediaVolume.classList.toggle("is-muted", muted);
-    els.mediaVolume.classList.toggle("is-boost", !muted && volume > 100);
-    els.mediaVolume.title = muted ? `Ses kapalı · %${volume}` : `PC ses çıkışı · %${volume}`;
+  function setMediaOutput(name) {
+    if (!els.mediaOutput || !els.mediaOutputName) return;
+    const text = String(name || "").trim();
+    els.mediaOutput.hidden = !text;
+    setText(els.mediaOutputName, text);
   }
 
   // Covers load asynchronously. A slow image from the previous track must not
@@ -1686,6 +1706,18 @@
           id: button.arg || "",
           value: amount,
         };
+      case "sonar": {
+        const op = button.value || "output";
+        const payload = {
+          action: "sonar",
+          op,
+          target: button.arg || "",
+        };
+        if (op === "volume" || op === "volume_up" || op === "volume_down") {
+          payload.value = amount;
+        }
+        return payload;
+      }
       default:
         return null;
     }
@@ -1829,6 +1861,7 @@
     ) {
       return true;
     }
+    if (button.action === "sonar" && button.value === "mute") return true;
     return button.action === "audio" && button.value === "mute";
   }
 
@@ -2411,6 +2444,50 @@
             aria-label="Audio level">
         </div>
         <p class="hint">Copy a device or app id from the mixer, then paste it here.</p>`;
+      case "sonar": {
+        const op = button.value || "output";
+        const argPlaceholder =
+          op === "output"
+            ? "all:Headphones veya media:Speakers"
+            : op === "input"
+              ? "Arctis veya mikrofon adı"
+              : op === "preset"
+                ? "game:Valorant veya preset UUID"
+                : op === "chat_mix"
+                  ? "-50 (Game) · 0 (Dengeli) · 50 (Chat)"
+                  : op === "mode"
+                    ? "toggle · classic · stream"
+                    : "master · game · chat · media · aux · mic";
+        const needsLevel =
+          op === "volume" || op === "volume_up" || op === "volume_down";
+        return `${selectMarkup(
+          "Sonar işlemi",
+          "button",
+          "value",
+          SONAR_OPS,
+          op,
+        )}
+        <div class="field">
+          <label>Kanal / hedef</label>
+          <input type="text" maxlength="160" data-scope="button" data-field="arg"
+            value="${esc(button.arg)}" placeholder="${esc(argPlaceholder)}"
+            aria-label="Sonar kanalı veya hedefi">
+        </div>
+        ${
+          needsLevel
+            ? `<div class="field">
+                <label>${op === "volume" ? "Seviye (%)" : "Adım (%)"}</label>
+                <input type="number" min="1" max="100" data-scope="button"
+                  data-field="amount" value="${clamp(
+                    Number(button.amount) || (op === "volume" ? 50 : 5),
+                    1,
+                    100,
+                  )}" aria-label="Sonar ses değeri">
+              </div>`
+            : ""
+        }
+        <p class="hint">Çıkış veya preset için cihaz/profil adının bir kısmı yeterlidir (ör. <code>all:Arctis</code>, <code>game:Default</code>).</p>`;
+      }
       case "board":
         return selectMarkup(
           "Target board",
@@ -2627,8 +2704,12 @@
             <h3>System integrations</h3>
           </div>
           <div class="settings-row">
-            <span class="settings-row-copy"><strong>Audio mixer</strong><small>pactl on Linux · SwitchAudioSource on macOS</small></span>
+            <span class="settings-row-copy"><strong>Audio mixer</strong><small>pactl (Linux) · Core Audio / Sonar (Windows) · SwitchAudioSource (macOS)</small></span>
             <span class="audio-badge">Ready</span>
+          </div>
+          <div class="settings-row">
+            <span class="settings-row-copy"><strong>SteelSeries Sonar</strong><small>Auto-discovered via local SteelSeries GG on Windows</small></span>
+            <span class="audio-badge">${audioState.sonar && audioState.sonar.available ? "Active" : "Auto"}</span>
           </div>
           <div class="settings-row">
             <span class="settings-row-copy"><strong>Scripts</strong><small>${
@@ -2774,6 +2855,8 @@
       case "obs":
         return "scene";
       case "audio":
+        return "output";
+      case "sonar":
         return "output";
       case "panel":
         return "editor";
@@ -3162,8 +3245,50 @@
   }
 
   // -------------------------------------------------------------------------
-  // Audio mixer
+  // Audio mixer & SteelSeries Sonar
   // -------------------------------------------------------------------------
+
+  const audioState = {
+    sonar: null,
+    audio: null,
+    mix: "monitoring",
+    dragging: false,
+    loading: false,
+    throttleTimers: new Map(),
+    picker: null,
+  };
+
+  function audioPageVisible() {
+    return document.body.dataset.page === "audio";
+  }
+
+  function audioTargetBody() {
+    return els.audioPageBody || els.audioBody;
+  }
+
+  function formatChatMix(balance) {
+    const value = Math.round(Number(balance) || 0);
+    if (Math.abs(value) < 3) return "Dengeli";
+    return value < 0 ? `Game +%${Math.abs(value)}` : `Chat +%${value}`;
+  }
+
+  function deviceIconName(name) {
+    const text = String(name || "").toLowerCase();
+    if (/headset|headphone|arctis|kulaklık|buds|airpods|wireless/.test(text)) {
+      return "headphones";
+    }
+    return "speaker";
+  }
+
+  function scheduleSonarThrottled(key, fn, delayMs = 140) {
+    const prev = audioState.throttleTimers.get(key);
+    if (prev) clearTimeout(prev);
+    const timer = setTimeout(() => {
+      audioState.throttleTimers.delete(key);
+      fn();
+    }, delayMs);
+    audioState.throttleTimers.set(key, timer);
+  }
 
   function bindAudio() {
     if (els.audioBtn) els.audioBtn.addEventListener("click", openAudio);
@@ -3171,76 +3296,636 @@
     if (els.audioRefresh) {
       els.audioRefresh.addEventListener("click", () => loadAudio(true));
     }
-
-    if (els.audioBody) {
-      els.audioBody.addEventListener("input", (event) => {
-        const range = event.target.closest("[data-audio-volume]");
-        if (!range) return;
-        const percent = range.parentElement
-          ? $(".audio-percent", range.parentElement)
-          : null;
-        if (percent) setText(percent, `${range.value}%`);
-      });
-
-      els.audioBody.addEventListener("change", (event) => {
-        const range = event.target.closest("[data-audio-volume]");
-        if (!range) return;
-        sendAudio(range.dataset.op, range.dataset.id, Number(range.value), {
-          quiet: true,
-        });
-      });
-
-      els.audioBody.addEventListener("click", async (event) => {
-        const action = event.target.closest("[data-audio]");
-        if (!action) return;
-        const result = await sendAudio(
-          action.dataset.audio,
-          action.dataset.id || "",
-          undefined,
-        );
+    if (els.audioPageRefresh) {
+      els.audioPageRefresh.addEventListener("click", () => loadAudio(true));
+    }
+    if (els.sonarModeBtn) {
+      els.sonarModeBtn.addEventListener("click", async () => {
+        if (!audioState.sonar || !audioState.sonar.available) return;
+        const next = audioState.sonar.mode === "stream" ? "classic" : "stream";
+        const result = await sendSonar({ op: "mode", target: next });
         if (result && result.ok) loadAudio(false);
       });
     }
+
+    if (els.sonarPickerSearch) {
+      els.sonarPickerSearch.addEventListener("input", renderSonarPickerList);
+    }
+    if (els.sonarPickerList) {
+      els.sonarPickerList.addEventListener("click", async (event) => {
+        const item = event.target.closest("[data-picker-id]");
+        if (!item || !audioState.picker) return;
+        const { kind, channel } = audioState.picker;
+        const id = item.dataset.pickerId;
+        closeSonarPicker();
+        let result = null;
+        if (kind === "preset") {
+          result = await sendSonar({ op: "preset", channel, target: id });
+        } else if (kind === "input") {
+          result = await sendSonar({ op: "input", channel: "mic", target: id });
+        } else if (kind === "output") {
+          result = await sendSonar({ op: "output", channel, target: id });
+        }
+        if (result && result.ok) loadAudio(false);
+      });
+    }
+    if (els.sonarPickerDialog) {
+      els.sonarPickerDialog.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        closeSonarPicker();
+      });
+    }
+
+    const bindContainer = (container) => {
+      if (!container) return;
+
+      container.addEventListener("pointerdown", (event) => {
+        if (event.target.closest('input[type="range"]')) {
+          audioState.dragging = true;
+        }
+      });
+      const finishDrag = () => {
+        if (audioState.dragging) {
+          audioState.dragging = false;
+        }
+      };
+      container.addEventListener("pointerup", finishDrag);
+      container.addEventListener("pointercancel", finishDrag);
+
+      container.addEventListener("input", (event) => {
+        const range = event.target.closest("[data-audio-volume]");
+        if (range) {
+          const percent = range.parentElement
+            ? $(".audio-percent", range.parentElement)
+            : null;
+          if (percent) setText(percent, `${range.value}%`);
+          return;
+        }
+
+        const sonarVol = event.target.closest("[data-sonar-volume]");
+        if (sonarVol) {
+          audioState.dragging = true;
+          const channel = sonarVol.dataset.sonarVolume;
+          const val = clamp(Number(sonarVol.value), 0, 100);
+          const card = sonarVol.closest(".sonar-channel");
+          const pct = card ? $(".sonar-ch-pct", card) : null;
+          if (pct) setText(pct, `%${val}`);
+          const mix =
+            audioState.sonar && audioState.sonar.mode === "stream"
+              ? audioState.mix
+              : "classic";
+          scheduleSonarThrottled(`vol:${channel}:${mix}`, () => {
+            sendSonar(
+              { op: "volume", channel, mix, value: val },
+              { quiet: true },
+            );
+          });
+          return;
+        }
+
+        const chatMix = event.target.closest("[data-sonar-chatmix]");
+        if (chatMix) {
+          audioState.dragging = true;
+          const val = clamp(Number(chatMix.value), -100, 100);
+          const badge = $("#sonarChatMixLabel", container);
+          if (badge) setText(badge, formatChatMix(val));
+          scheduleSonarThrottled("chatmix", () => {
+            sendSonar({ op: "chat_mix", value: val }, { quiet: true });
+          });
+        }
+      });
+
+      container.addEventListener("change", async (event) => {
+        audioState.dragging = false;
+        const range = event.target.closest("[data-audio-volume]");
+        if (range) {
+          sendAudio(range.dataset.op, range.dataset.id, Number(range.value), {
+            quiet: true,
+          });
+          return;
+        }
+
+        const sonarVol = event.target.closest("[data-sonar-volume]");
+        if (sonarVol) {
+          const channel = sonarVol.dataset.sonarVolume;
+          const val = clamp(Number(sonarVol.value), 0, 100);
+          const mix =
+            audioState.sonar && audioState.sonar.mode === "stream"
+              ? audioState.mix
+              : "classic";
+          const pending = audioState.throttleTimers.get(`vol:${channel}:${mix}`);
+          if (pending) {
+            clearTimeout(pending);
+            audioState.throttleTimers.delete(`vol:${channel}:${mix}`);
+          }
+          await sendSonar(
+            { op: "volume", channel, mix, value: val },
+            { quiet: true },
+          );
+          return;
+        }
+
+        const chatMix = event.target.closest("[data-sonar-chatmix]");
+        if (chatMix) {
+          const val = clamp(Number(chatMix.value), -100, 100);
+          const pending = audioState.throttleTimers.get("chatmix");
+          if (pending) {
+            clearTimeout(pending);
+            audioState.throttleTimers.delete("chatmix");
+          }
+          await sendSonar({ op: "chat_mix", value: val }, { quiet: true });
+        }
+      });
+
+      container.addEventListener("click", async (event) => {
+        const audioAct = event.target.closest("[data-audio]");
+        if (audioAct) {
+          const result = await sendAudio(
+            audioAct.dataset.audio,
+            audioAct.dataset.id || "",
+            undefined,
+          );
+          if (result && result.ok) loadAudio(false);
+          return;
+        }
+
+        const mixTab = event.target.closest("[data-sonar-mix]");
+        if (mixTab) {
+          audioState.mix = mixTab.dataset.sonarMix === "streaming" ? "streaming" : "monitoring";
+          if (audioState.sonar) renderSonar(audioState.sonar);
+          return;
+        }
+
+        const outBtn = event.target.closest("[data-sonar-output]");
+        if (outBtn) {
+          const channel = outBtn.dataset.sonarChannel || "all";
+          const deviceId = outBtn.dataset.sonarOutput;
+          const result = await sendSonar({
+            op: "output",
+            channel,
+            mix: channel === "streaming" ? "streaming" : "monitoring",
+            target: deviceId,
+          });
+          if (result && result.ok) loadAudio(false);
+          return;
+        }
+
+        const muteBtn = event.target.closest("[data-sonar-mute]");
+        if (muteBtn) {
+          const channel = muteBtn.dataset.sonarMute;
+          const mix =
+            audioState.sonar && audioState.sonar.mode === "stream"
+              ? audioState.mix
+              : "classic";
+          const result = await sendSonar({ op: "mute", channel, mix }, { quiet: true });
+          if (result && result.ok) loadAudio(false);
+          return;
+        }
+
+        const routeBtn = event.target.closest("[data-sonar-route]");
+        if (routeBtn) {
+          const channel = routeBtn.dataset.sonarRoute;
+          const enabled = routeBtn.dataset.enabled === "true";
+          const result = await sendSonar({
+            op: "stream_route",
+            channel,
+            mix: "streaming",
+            enabled: !enabled,
+          });
+          if (result && result.ok) loadAudio(false);
+          return;
+        }
+
+        const resetMix = event.target.closest("[data-sonar-chatmix-reset]");
+        if (resetMix) {
+          const result = await sendSonar({ op: "chat_mix", value: 0 }, { quiet: true });
+          if (result && result.ok) loadAudio(false);
+          return;
+        }
+
+        const devPick = event.target.closest("[data-sonar-pick-device]");
+        if (devPick) {
+          openSonarDevicePicker(devPick.dataset.sonarPickDevice);
+          return;
+        }
+
+        const presetPick = event.target.closest("[data-sonar-pick-preset]");
+        if (presetPick) {
+          openSonarPresetPicker(presetPick.dataset.sonarPickPreset);
+        }
+      });
+    };
+
+    bindContainer(els.audioPageBody);
+    bindContainer(els.audioBody);
   }
 
   async function openAudio() {
-    openSheet("audio");
-    if (els.audioBody) {
-      els.audioBody.innerHTML =
-        '<div class="audio-empty"><strong>Reading audio devices…</strong>This can take a second on PipeWire.</div>';
+    if (window.LiquidDashboard && els.audioPage) {
+      closeSheet("audio");
+      window.LiquidDashboard.navigate("audio");
+      return;
     }
+    openSheet("audio");
     await loadAudio(true);
   }
 
   async function loadAudio(showSpinner) {
-    if (!els.audioBody) return;
-    if (showSpinner && els.audioBody.children.length === 0) {
-      els.audioBody.innerHTML =
-        '<div class="audio-empty"><strong>Reading audio devices…</strong></div>';
+    const body = audioTargetBody();
+    if (!body || audioState.loading) return;
+    audioState.loading = true;
+    if (showSpinner && body.children.length === 0) {
+      body.innerHTML =
+        '<div class="audio-empty"><strong>Ses cihazları okunuyor…</strong></div>';
     }
     try {
+      const sonarRes = await apiRequest("/api/sonar").catch(() => null);
+      const sonar =
+        sonarRes && sonarRes.ok ? await sonarRes.json().catch(() => null) : null;
+      audioState.sonar = sonar;
+
+      if (sonar && sonar.available) {
+        if (!audioState.dragging) renderSonar(sonar);
+        return;
+      }
+
       const response = await apiRequest("/api/audio");
       if (!response.ok) {
-        els.audioBody.innerHTML =
-          '<div class="audio-empty"><strong>Mixer unavailable</strong>Could not read the audio state.</div>';
+        updateAudioHeader("Ses çıkışı", "Mikser kullanılamıyor", null);
+        body.innerHTML =
+          '<div class="audio-empty"><strong>Mikser kullanılamıyor</strong>Ses durumu okunamadı.</div>';
         return;
       }
       const snapshot = await response.json();
-      renderAudio(snapshot);
+      audioState.audio = snapshot;
+      if (!audioState.dragging) renderAudio(snapshot);
     } catch {
-      els.audioBody.innerHTML =
-        '<div class="audio-empty"><strong>Mixer offline</strong>The server is not reachable.</div>';
+      updateAudioHeader("Ses çıkışı", "Sunucuya ulaşılamadı", null);
+      body.innerHTML =
+        '<div class="audio-empty"><strong>Mikser çevrimdışı</strong>Sunucuya erişilemiyor.</div>';
+    } finally {
+      audioState.loading = false;
+    }
+  }
+
+  function updateAudioHeader(eyebrow, title, modeLabel) {
+    if (els.audioEyebrow) setText(els.audioEyebrow, eyebrow);
+    if (els.audioPageTitle) setText(els.audioPageTitle, title);
+    if (els.sonarModeBtn) {
+      if (modeLabel) {
+        els.sonarModeBtn.hidden = false;
+        setText(els.sonarModeBtn, modeLabel);
+      } else {
+        els.sonarModeBtn.hidden = true;
+      }
+    }
+  }
+
+  function renderSonar(sonar) {
+    const body = audioTargetBody();
+    if (!body) return;
+
+    const isStream = sonar.mode === "stream";
+    const mix = isStream ? audioState.mix : "classic";
+    const outputs = Array.isArray(sonar.outputs) ? sonar.outputs : [];
+    const channels = Array.isArray(sonar.channels) ? sonar.channels : [];
+    const activeOutputName =
+      outputs.find((d) => d.id === sonar.active_output_id)?.name ||
+      (sonar.active_output_mixed ? "Kanallar ayrı çıkışlarda" : "Çıkış seç");
+
+    updateAudioHeader(
+      "SteelSeries Sonar",
+      activeOutputName,
+      isStream ? "Streamer · Değiştir" : "Classic · Değiştir",
+    );
+
+    const mixTabsMarkup = isStream
+      ? `<div class="sonar-mix-tabs" role="tablist" aria-label="Streamer miks seçimi">
+          <button type="button" data-sonar-mix="monitoring" aria-pressed="${
+            mix === "monitoring"
+          }">Kişisel (Monitoring)</button>
+          <button type="button" data-sonar-mix="streaming" aria-pressed="${
+            mix === "streaming"
+          }">Yayın (Streaming)</button>
+        </div>`
+      : "";
+
+    const activeTargetId =
+      isStream && mix === "streaming"
+        ? sonar.stream_output_id
+        : sonar.active_output_id;
+    const outputChannelArg = isStream
+      ? mix === "streaming"
+        ? "streaming"
+        : "monitoring"
+      : "all";
+
+    const outputCards = outputs.length
+      ? outputs
+          .map((dev) => {
+            const active = activeTargetId === dev.id;
+            return `<button type="button" class="sonar-output-pill${
+              active ? " is-active" : ""
+            }" data-sonar-output="${esc(dev.id)}" data-sonar-channel="${esc(
+              outputChannelArg,
+            )}">
+              <span class="sonar-output-icon" aria-hidden="true">${iconMarkup(
+                deviceIconName(dev.name),
+              )}</span>
+              <span class="sonar-output-copy">
+                <strong>${esc(dev.name)}</strong>
+                <small>${
+                  active
+                    ? isStream
+                      ? mix === "streaming"
+                        ? "Yayın çıkışı"
+                        : "Aktif çıkış"
+                      : "Tüm kanallar"
+                    : "Seç"
+                }</small>
+              </span>
+            </button>`;
+          })
+          .join("")
+      : '<div class="audio-empty">Sonar çıkış cihazı bulunamadı.</div>';
+
+    const chatMix = sonar.chat_mix;
+    const chatMixMarkup = chatMix
+      ? `<section class="sonar-section">
+          <div class="sonar-section-head">
+            <h3>ChatMix</h3>
+          </div>
+          <div class="sonar-chatmix" data-no-swipe>
+            <div class="sonar-chatmix-head">
+              <span class="sonar-chatmix-end is-game">Game</span>
+              <button type="button" class="sonar-chatmix-reset" id="sonarChatMixLabel" data-sonar-chatmix-reset title="Dengeli (0) yap">${esc(
+                formatChatMix(chatMix.balance),
+              )}</button>
+              <span class="sonar-chatmix-end is-chat">Chat</span>
+            </div>
+            <input type="range" class="sonar-slider" min="-100" max="100" value="${clamp(
+              Number(chatMix.balance) || 0,
+              -100,
+              100,
+            )}" data-sonar-chatmix aria-label="Game ve Chat dengesi">
+            ${
+              !chatMix.enabled
+                ? '<p class="sonar-chatmix-note">ChatMix için Game ve Chat kanalları aynı çıkış cihazında olmalıdır.</p>'
+                : ""
+            }
+          </div>
+        </section>`
+      : "";
+
+    const channelCards = channels
+      .map((ch) => {
+        const vol =
+          isStream && mix === "streaming"
+            ? clamp(Number(ch.stream_volume) || 0, 0, 100)
+            : clamp(Number(ch.volume) || 0, 0, 100);
+        const muted = Boolean(
+          isStream && mix === "streaming" ? ch.stream_muted : ch.muted,
+        );
+        const isMic = ch.id === "mic";
+        const isMaster = ch.id === "master";
+
+        const chips = [];
+        if (!isMaster && (!isStream || isMic)) {
+          chips.push(
+            `<button type="button" class="sonar-chip" data-sonar-pick-device="${esc(
+              ch.id,
+            )}" title="${esc(ch.device_name || "Cihaz seç")}"><span>${esc(
+              ch.device_name || (isMic ? "Mikrofon seç" : "Çıkış seç"),
+            )}</span></button>`,
+          );
+        }
+        if (!isMaster && isStream) {
+          chips.push(
+            `<button type="button" class="sonar-chip ${
+              ch.stream_routed ? "is-on" : "is-off"
+            }" data-sonar-route="${esc(ch.id)}" data-enabled="${
+              ch.stream_routed
+            }"><span>Yayın: ${ch.stream_routed ? "Açık" : "Kapalı"}</span></button>`,
+          );
+        }
+        if (!isMaster) {
+          chips.push(
+            `<button type="button" class="sonar-chip" data-sonar-pick-preset="${esc(
+              ch.id,
+            )}" title="EQ / Preset değiştir"><span>EQ: ${esc(
+              ch.preset_name || "Default",
+            )}</span></button>`,
+          );
+        }
+
+        return `<article class="sonar-channel${muted ? " is-muted" : ""}" data-channel="${esc(
+          ch.id,
+        )}" data-no-swipe>
+          <div class="sonar-channel-top">
+            <span class="sonar-ch-dot" aria-hidden="true"></span>
+            <span class="sonar-ch-name">${esc(ch.label)}</span>
+            <span class="sonar-ch-pct">${muted ? "Sessiz" : `%${vol}`}</span>
+            <button type="button" class="sonar-mute-btn${
+              muted ? " is-muted" : ""
+            }" data-sonar-mute="${esc(ch.id)}" aria-label="${esc(
+              ch.label,
+            )} sessize al">${iconMarkup(
+              isMic
+                ? muted
+                  ? "mic-off"
+                  : "mic"
+                : muted
+                  ? "volume-x"
+                  : "speaker",
+            )}</button>
+          </div>
+          <input type="range" class="sonar-slider" min="0" max="100" value="${vol}"
+            data-sonar-volume="${esc(ch.id)}" aria-label="${esc(ch.label)} sesi">
+          ${chips.length ? `<div class="sonar-chip-row">${chips.join("")}</div>` : ""}
+        </article>`;
+      })
+      .join("");
+
+    body.innerHTML = `${mixTabsMarkup}
+      <section class="sonar-section">
+        <div class="sonar-section-head">
+          <h3>${
+            isStream
+              ? mix === "streaming"
+                ? "Yayın çıkışı"
+                : "Kişisel çıkış (Monitoring)"
+              : "Çıkış cihazı (Tümü)"
+          }</h3>
+          ${
+            !isStream && sonar.active_output_mixed
+              ? '<span class="sonar-pill-tag">Karışık</span>'
+              : ""
+          }
+        </div>
+        <div class="sonar-output-grid">${outputCards}</div>
+      </section>
+      ${chatMixMarkup}
+      <section class="sonar-section">
+        <div class="sonar-section-head">
+          <h3>Kanallar${isStream ? (mix === "streaming" ? " · Yayın" : " · Kişisel") : ""}</h3>
+        </div>
+        <div class="sonar-grid">${channelCards}</div>
+      </section>`;
+  }
+
+  function openSonarPickerDialog() {
+    const dialog = els.sonarPickerDialog;
+    if (!dialog) return;
+    if (typeof dialog.showModal === "function") {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+      dialog.classList.add("dialog-fallback");
+    }
+  }
+
+  function closeSonarPicker() {
+    audioState.picker = null;
+    const dialog = els.sonarPickerDialog;
+    if (!dialog) return;
+    if (typeof dialog.close === "function") {
+      if (dialog.open) dialog.close();
+    } else {
+      dialog.removeAttribute("open");
+      dialog.classList.remove("dialog-fallback");
+    }
+  }
+
+  function openSonarDevicePicker(channel) {
+    const sonar = audioState.sonar;
+    if (!sonar) return;
+    const isMic = channel === "mic";
+    const devices = isMic ? sonar.inputs || [] : sonar.outputs || [];
+    const chObj = (sonar.channels || []).find((c) => c.id === channel);
+    const currentId = isMic ? sonar.mic_input_id : chObj && chObj.device_id;
+
+    audioState.picker = {
+      kind: isMic ? "input" : "output",
+      channel,
+      items: devices.map((d) => ({
+        id: d.id,
+        name: d.name,
+        selected: d.id === currentId,
+        meta: d.id === currentId ? "Aktif" : "",
+      })),
+    };
+    if (els.sonarPickerEyebrow) {
+      setText(els.sonarPickerEyebrow, isMic ? "Sonar Mikrofon" : `Sonar · ${chObj ? chObj.label : channel}`);
+    }
+    if (els.sonarPickerTitle) {
+      setText(els.sonarPickerTitle, isMic ? "Mikrofon seç" : "Çıkış cihazı seç");
+    }
+    if (els.sonarPickerSearch) {
+      els.sonarPickerSearch.value = "";
+      els.sonarPickerSearch.hidden = devices.length < 7;
+    }
+    renderSonarPickerList();
+    openSonarPickerDialog();
+  }
+
+  async function openSonarPresetPicker(channel) {
+    const sonar = audioState.sonar;
+    const chObj = sonar && (sonar.channels || []).find((c) => c.id === channel);
+    audioState.picker = { kind: "preset", channel, items: [] };
+    if (els.sonarPickerEyebrow) {
+      setText(els.sonarPickerEyebrow, `Sonar EQ · ${chObj ? chObj.label : channel}`);
+    }
+    if (els.sonarPickerTitle) setText(els.sonarPickerTitle, "Preset seç");
+    if (els.sonarPickerSearch) {
+      els.sonarPickerSearch.value = "";
+      els.sonarPickerSearch.hidden = false;
+    }
+    if (els.sonarPickerList) {
+      els.sonarPickerList.innerHTML =
+        '<div class="audio-empty">Presetler yükleniyor…</div>';
+    }
+    openSonarPickerDialog();
+
+    try {
+      const response = await apiRequest(
+        `/api/sonar/presets?channel=${encodeURIComponent(channel)}`,
+      );
+      const data = response.ok ? await response.json().catch(() => null) : null;
+      if (!audioState.picker || audioState.picker.channel !== channel) return;
+      const presets = Array.isArray(data && data.presets) ? data.presets : [];
+      audioState.picker.items = presets.map((p) => ({
+        id: p.id,
+        name: p.name,
+        selected: Boolean(p.selected || (chObj && chObj.preset_id === p.id)),
+        meta: p.is_preset ? "Sonar" : "Özel",
+      }));
+      renderSonarPickerList();
+    } catch {
+      if (els.sonarPickerList) {
+        els.sonarPickerList.innerHTML =
+          '<div class="audio-empty">Presetler alınamadı.</div>';
+      }
+    }
+  }
+
+  function renderSonarPickerList() {
+    if (!els.sonarPickerList || !audioState.picker) return;
+    const query = (els.sonarPickerSearch ? els.sonarPickerSearch.value : "")
+      .trim()
+      .toLowerCase();
+    const filtered = audioState.picker.items.filter(
+      (item) => !query || item.name.toLowerCase().includes(query),
+    );
+    if (!filtered.length) {
+      els.sonarPickerList.innerHTML =
+        '<div class="audio-empty">Eşleşen sonuç yok.</div>';
+      return;
+    }
+    els.sonarPickerList.innerHTML = filtered
+      .map(
+        (item) => `<button type="button" class="sonar-picker-item${
+          item.selected ? " is-selected" : ""
+        }" data-picker-id="${esc(item.id)}">
+          <span>${esc(item.name)}</span>
+          <small>${item.selected ? "Seçili" : esc(item.meta || "")}</small>
+        </button>`,
+      )
+      .join("");
+  }
+
+  async function sendSonar(body, options = {}) {
+    try {
+      const response = await apiRequest("/api/sonar", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(() => null);
+      if (!options.quiet) {
+        toast(
+          (data && data.message) ||
+            (data && data.ok ? "Sonar güncellendi." : "Sonar komutu başarısız."),
+          data && data.ok ? "success" : "error",
+        );
+      } else if (data && !data.ok) {
+        toast(data.message || "Sonar komutu başarısız.", "error");
+      }
+      return data;
+    } catch {
+      if (!options.quiet) toast("Sonar sunucusuna ulaşılamadı.", "error");
+      return null;
     }
   }
 
   function renderAudio(snapshot) {
-    if (!els.audioBody) return;
+    const body = audioTargetBody();
+    if (!body) return;
     if (!snapshot || !snapshot.supported) {
-      els.audioBody.innerHTML = `<div class="audio-empty">
-        <strong>Mixer unavailable</strong>
+      updateAudioHeader("Ses çıkışı", "Mikser kullanılamıyor", null);
+      body.innerHTML = `<div class="audio-empty">
+        <strong>Mikser kullanılamıyor</strong>
         ${esc(
           (snapshot && snapshot.message) ||
-            "Audio control is not available on this platform.",
+            "Bu platformda ses denetimi kullanılamıyor.",
         )}
       </div>`;
       return;
@@ -3248,61 +3933,75 @@
 
     const devices = Array.isArray(snapshot.devices) ? snapshot.devices : [];
     const apps = Array.isArray(snapshot.apps) ? snapshot.apps : [];
-    const backend = snapshot.backend || "system audio";
+    const backend = snapshot.backend || "sistem sesi";
+    const current = devices.find((d) => d.is_default);
+    updateAudioHeader(
+      `Ses çıkışı · ${backend}`,
+      current ? current.description : "Bir çıkış seç",
+      null,
+    );
 
     const deviceMarkup = devices.length
       ? devices
           .map((device) => {
-            const muted = device.muted ? " · muted" : "";
+            const muted = device.muted ? " · sessiz" : "";
             const useButton = device.is_default
-              ? '<span class="audio-badge">Default</span>'
+              ? '<span class="audio-badge">Varsayılan</span>'
               : `<button class="audio-use" type="button" data-audio="output"
-                  data-id="${esc(device.id)}">Use</button>`;
+                  data-id="${esc(device.id)}">Seç</button>`;
+            const levelMarkup = snapshot.supports_volume
+              ? `<div class="audio-level">
+                  <input type="range" min="0" max="100" value="${clamp(
+                    Number(device.volume) || 0,
+                    0,
+                    100,
+                  )}" data-audio-volume data-op="volume" data-id="${esc(
+                    device.id,
+                  )}" aria-label="Çıkış sesi">
+                  <span class="audio-percent">${clamp(
+                    Number(device.volume) || 0,
+                    0,
+                    100,
+                  )}%</span>
+                </div>`
+              : "";
+            const muteMarkup = snapshot.supports_volume
+              ? `<button class="mini-btn" type="button" data-audio="mute"
+                  data-id="${esc(device.id)}" aria-label="Çıkışı sessize al">
+                  ${iconMarkup("volume-x")}
+                </button>`
+              : "";
             return `<div class="audio-device${device.is_default ? " is-default" : ""}">
               <div class="audio-main">
-                <span class="audio-main-icon" aria-hidden="true">${iconMarkup("speaker")}</span>
+                <span class="audio-main-icon" aria-hidden="true">${iconMarkup(
+                  deviceIconName(device.description),
+                )}</span>
                 <span class="audio-main-copy">
                   <strong>${esc(device.description)}</strong>
                   <small>${esc(device.id)}${muted}</small>
                 </span>
                 ${useButton}
-                <button class="mini-btn" type="button" data-audio="mute"
-                  data-id="${esc(device.id)}" aria-label="Mute output">
-                  ${iconMarkup("volume-x")}
-                </button>
+                ${muteMarkup}
               </div>
-              <div class="audio-level">
-                <input type="range" min="0" max="100" value="${clamp(
-                  Number(device.volume) || 0,
-                  0,
-                  100,
-                )}" data-audio-volume data-op="volume" data-id="${esc(
-                  device.id,
-                )}" aria-label="Output volume">
-                <span class="audio-percent">${clamp(
-                  Number(device.volume) || 0,
-                  0,
-                  100,
-                )}%</span>
-              </div>
+              ${levelMarkup}
             </div>`;
           })
           .join("")
-      : '<div class="audio-empty">No output devices were reported.</div>';
+      : '<div class="audio-empty">Etkin çıkış cihazı bulunamadı.</div>';
 
     const appMarkup = apps.length
       ? apps
           .map((app) => {
-            const muted = app.muted ? " · muted" : "";
+            const muted = app.muted ? " · sessiz" : "";
             return `<div class="audio-device">
               <div class="audio-main">
                 <span class="audio-main-icon" aria-hidden="true">${iconMarkup("music")}</span>
                 <span class="audio-main-copy">
-                  <strong>${esc(app.app || "Application")}</strong>
-                  <small>${esc(app.title || "Playing audio")}${muted}</small>
+                  <strong>${esc(app.app || "Uygulama")}</strong>
+                  <small>${esc(app.title || "Ses çalıyor")}${muted}</small>
                 </span>
                 <button class="mini-btn" type="button" data-audio="app_mute"
-                  data-id="${esc(app.id)}" aria-label="Mute application">
+                  data-id="${esc(app.id)}" aria-label="Uygulamayı sessize al">
                   ${iconMarkup("volume-x")}
                 </button>
               </div>
@@ -3313,7 +4012,7 @@
                   100,
                 )}" data-audio-volume data-op="app_volume" data-id="${esc(
                   app.id,
-                )}" aria-label="Application volume">
+                )}" aria-label="Uygulama sesi">
                 <span class="audio-percent">${clamp(
                   Number(app.volume) || 0,
                   0,
@@ -3323,22 +4022,24 @@
             </div>`;
           })
           .join("")
-      : '<div class="audio-empty">No applications are playing audio right now.</div>';
+      : "";
 
-    els.audioBody.innerHTML = `<div class="audio-meta">
+    body.innerHTML = `<div class="audio-meta">
         <span>${esc(backend)}</span>
-        <span>${devices.length} output${devices.length === 1 ? "" : "s"} · ${
-          apps.length
-        } app${apps.length === 1 ? "" : "s"}</span>
+        <span>${devices.length} çıkış${apps.length ? ` · ${apps.length} uygulama` : ""}</span>
       </div>
       <div class="audio-section">
-        <h3>Output devices</h3>
+        <h3>Çıkış cihazları</h3>
         ${deviceMarkup}
       </div>
-      <div class="audio-section">
-        <h3>Applications</h3>
-        ${appMarkup}
-      </div>`;
+      ${
+        appMarkup
+          ? `<div class="audio-section">
+              <h3>Uygulamalar</h3>
+              ${appMarkup}
+            </div>`
+          : ""
+      }`;
   }
 
   async function sendAudio(op, id, value, options = {}) {
@@ -3352,13 +4053,13 @@
       const data = await response.json().catch(() => null);
       if (!options.quiet) {
         toast(
-          (data && data.message) || (data && data.ok ? "Audio updated." : "Audio failed."),
+          (data && data.message) || (data && data.ok ? "Ses güncellendi." : "Ses işlemi başarısız."),
           data && data.ok ? "success" : "error",
         );
       }
       return data;
     } catch {
-      if (!options.quiet) toast("Could not reach the audio mixer.", "error");
+      if (!options.quiet) toast("Ses mikserine ulaşılamadı.", "error");
       return null;
     }
   }
@@ -3434,6 +4135,8 @@
       setConnection("connecting");
       await loadDeck();
       connect();
+      if (audioPageVisible()) loadAudio(true);
+      if (mediaPageVisible()) refreshMediaOutput();
     });
 
     els.tokenInput.addEventListener("input", () => {
@@ -3450,6 +4153,7 @@
     closeSheet("audio");
     closeSheet("editor");
     closeDetail();
+    closeSonarPicker();
     state.editor.draft = null;
     state.sheet = null;
 

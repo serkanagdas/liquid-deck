@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" href="/icon-192.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/style.css?v=8">
-  <link rel="stylesheet" href="/dashboard.css?v=13">
+  <link rel="stylesheet" href="/dashboard.css?v=14">
 </head>
 <body data-finish="glass" data-scale="large">
   <div class="app">
@@ -98,7 +98,7 @@
           </div>
           <div class="ram-compact"><span class="strip-label">RAM</span><strong><span id="ramValue">—</span> <small>%</small></strong><small id="ramSummary">— GB</small></div>
         </section>
-        <footer class="dashboard-hint"><span>Sistem · Medya · Deck</span><span id="localLogStatus">Yerel kayıt hazırlanıyor</span></footer>
+        <footer class="dashboard-hint"><span>Sistem · Medya · Ses · Deck</span><span id="localLogStatus">Yerel kayıt hazırlanıyor</span></footer>
       </div>
 
       <section class="dashboard-page media-page" id="mediaPage" aria-label="PC medyası" hidden>
@@ -122,16 +122,31 @@
               <button type="button" class="media-btn media-btn-main" data-media="play_pause" aria-label="Oynat veya duraklat"><svg aria-hidden="true"><use href="#icon-play"></use></svg></button>
               <button type="button" class="media-btn" data-media="next" aria-label="Sonraki parça"><svg aria-hidden="true"><use href="#icon-next"></use></svg></button>
             </div>
-            <div class="media-foot">
-              <button type="button" class="volume-btn" data-volume="down" aria-label="Sesi azalt"><svg aria-hidden="true"><use href="#icon-volume-down"></use></svg></button>
-              <span class="media-volume">
-                <span class="media-hint">PC sesi</span>
-                <strong class="media-volume-value" id="mediaVolume">—</strong>
+            <div class="media-meta-row">
+              <span class="media-meta-source"><i aria-hidden="true"></i><span id="mediaSourceInline">Kaynak bekleniyor</span></span>
+              <span class="media-output" id="mediaOutput" hidden>
+                <svg aria-hidden="true"><use href="#icon-speaker"></use></svg>
+                <span id="mediaOutputName"></span>
               </span>
-              <button type="button" class="volume-btn" data-volume="up" aria-label="Sesi arttır"><svg aria-hidden="true"><use href="#icon-volume-up"></use></svg></button>
             </div>
           </div>
         </div>
+      </section>
+
+      <section class="dashboard-page audio-page" id="audioPage" aria-label="Ses mikseri" hidden>
+        <div class="audio-page-head">
+          <div class="audio-page-copy">
+            <span class="audio-eyebrow" id="audioEyebrow">Ses çıkışı</span>
+            <h2 class="audio-page-title" id="audioPageTitle">Cihazlar okunuyor…</h2>
+          </div>
+          <div class="audio-page-actions">
+            <button type="button" class="sonar-mode-btn" id="sonarModeBtn" hidden></button>
+            <button type="button" class="icon-btn" id="audioPageRefresh" aria-label="Ses durumunu yenile" title="Yenile">
+              <svg aria-hidden="true"><use href="#icon-refresh"></use></svg>
+            </button>
+          </div>
+        </div>
+        <div class="audio-page-body" id="audioPageBody"></div>
       </section>
 
       <section class="deck-section dashboard-page" id="deckPage" aria-label="Action Deck" hidden>
@@ -158,6 +173,9 @@
       </button>
       <button type="button" data-page="media" aria-pressed="false">
         <svg aria-hidden="true"><use href="#icon-music"></use></svg><span>Medya</span>
+      </button>
+      <button type="button" data-page="audio" aria-pressed="false">
+        <svg aria-hidden="true"><use href="#icon-speaker"></use></svg><span>Ses</span>
       </button>
       <button type="button" data-page="deck" aria-pressed="false">
         <svg aria-hidden="true"><use href="#icon-grid"></use></svg><span>Deck</span>
@@ -210,6 +228,14 @@
   <dialog class="dashboard-dialog detail-dialog" id="detailDialog" aria-labelledby="detailTitle">
     <header><div><span class="eyebrow" id="detailEyebrow">Donanım</span><h2 id="detailTitle">Ayrıntılar</h2></div><button type="button" class="btn" data-dismiss="detailDialog">Kapat</button></header>
     <div class="dialog-content" id="detailBody"></div>
+  </dialog>
+
+  <dialog class="dashboard-dialog sonar-picker-dialog" id="sonarPickerDialog" aria-labelledby="sonarPickerTitle">
+    <header><div><span class="eyebrow" id="sonarPickerEyebrow">SteelSeries Sonar</span><h2 id="sonarPickerTitle">Seçim</h2></div><button type="button" class="btn" data-dismiss="sonarPickerDialog">Kapat</button></header>
+    <div class="dialog-content">
+      <input type="search" class="sonar-picker-search" id="sonarPickerSearch" placeholder="Ara…" autocomplete="off" spellcheck="false" hidden>
+      <div class="sonar-picker-list" id="sonarPickerList"></div>
+    </div>
   </dialog>
 
   <div class="reconnect-banner" id="reconnectBanner" role="status">
@@ -458,7 +484,7 @@
   </svg>
 
   <script src="/history.js?v=5" defer></script>
-  <script src="/dashboard.js?v=7" defer></script>
-  <script src="/app.js?v=11" defer></script>
+  <script src="/dashboard.js?v=8" defer></script>
+  <script src="/app.js?v=12" defer></script>
 </body>
 </html>

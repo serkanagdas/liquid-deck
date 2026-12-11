@@ -75,8 +75,8 @@
     document.querySelectorAll(".dialog-fallback[open]").forEach((dialog) => closeDialog(dialog.id));
   });
 
-  const PAGE_ORDER = ["system", "media", "deck"];
-  const PAGE_LABELS = { system: "Sistem", media: "Medya", deck: "Action Deck" };
+  const PAGE_ORDER = ["system", "media", "audio", "deck"];
+  const PAGE_LABELS = { system: "Sistem", media: "Medya", audio: "Ses", deck: "Action Deck" };
   function navigate(next) {
     if (!PAGE_ORDER.includes(next)) next = "system";
     page = next;
@@ -86,6 +86,7 @@
     }
     $("systemPage").hidden = page !== "system";
     $("mediaPage").hidden = page !== "media";
+    if ($("audioPage")) $("audioPage").hidden = page !== "audio";
     $("deckPage").hidden = page !== "deck";
     text("pageLabel", PAGE_LABELS[page]);
     document.querySelectorAll("[data-page]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.page === page)));
@@ -96,7 +97,7 @@
   document.querySelectorAll("[data-page]").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.page)));
   const pages = $("dashboardPages");
   pages.addEventListener("pointerdown", (event) => {
-    if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0) || event.target.closest(".board-bar, input, select")) return;
+    if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0) || event.target.closest(".board-bar, input, select, [data-no-swipe]")) return;
     gesture = { x: event.clientX, y: event.clientY, id: event.pointerId, moved: false };
   });
   pages.addEventListener("pointermove", (event) => {

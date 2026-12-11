@@ -15,6 +15,8 @@ import com.liquiddeck.app.data.MediaSnapshot
 import com.liquiddeck.app.data.Metrics
 import com.liquiddeck.app.data.ServerEvent
 import com.liquiddeck.app.data.SettingsStore
+import com.liquiddeck.app.data.SonarPreset
+import com.liquiddeck.app.data.SonarSnapshot
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -70,9 +72,13 @@ data class KeyEditor(
     val isNew: Boolean get() = buttonId == null
 }
 
-/** Live state of the audio-output page. */
+/** Live state of the audio-output & SteelSeries Sonar page. */
 data class AudioUi(
     val snapshot: AudioSnapshot? = null,
+    val sonar: SonarSnapshot? = null,
+    val sonarMix: String = "monitoring",
+    val sonarPresets: Map<String, List<SonarPreset>> = emptyMap(),
+    val sonarPresetsLoading: Boolean = false,
     val loading: Boolean = false,
     val switching: String? = null,
     val error: String? = null,
@@ -94,6 +100,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private val _audio = MutableStateFlow(AudioUi())
     val audio = _audio.asStateFlow()
     private var audioJob: Job? = null
+    private val sonarSliderJobs = mutableMapOf<String, Job>()
+    @Volatile private var sonarDraggingUntil = 0L
 
     init {
         viewModelScope.launch {
@@ -525,6 +533,15 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 put("id", button.arg)
                 put("value", amount)
             }
+            "sonar" -> buildJsonObject {
+                val op = button.value.ifBlank { "output" }
+                put("action", "sonar")
+                put("op", op)
+                put("target", button.arg)
+                if (op == "volume" || op == "volume_up" || op == "volume_down") {
+                    put("value", amount)
+                }
+            }
             else -> null
         }
     }
@@ -540,6 +557,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             "mute_toggle",
         ) -> true
         button.action == "audio" && button.value == "mute" -> true
+        button.action == "sonar" && button.value == "mute" -> true
         else -> false
     }
 
@@ -580,14 +598,239 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun loadAudio() {
         if (_audio.value.loading) return
+        if (System.currentTimeMillis() < sonarDraggingUntil) return
         _audio.update { it.copy(loading = true) }
+        val sonar = repo.fetchSonar()
+        if (sonar != null && sonar.available) {
+            _audio.update { current ->
+                current.copy(
+                    loading = false,
+                    sonar = sonar,
+                    error = null,
+                )
+            }
+            return
+        }
         val snapshot = repo.fetchAudio()
         _audio.update { current ->
             current.copy(
                 loading = false,
+                sonar = sonar,
                 snapshot = snapshot ?: current.snapshot,
-                error = if (snapshot == null) "PC'den ses bilgisi alınamadı." else null,
+                error = if (snapshot == null && sonar == null) "PC'den ses bilgisi alınamadı." else null,
             )
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // SteelSeries Sonar controls
+    // -----------------------------------------------------------------------
+
+    fun sonarSetMix(mix: String) {
+        val next = if (mix == "streaming") "streaming" else "monitoring"
+        _audio.update { it.copy(sonarMix = next) }
+    }
+
+    fun sonarSetVolume(channel: String, volume: Int, commit: Boolean) {
+        val clamped = volume.coerceIn(0, 100)
+        val currentState = _audio.value
+        val isStream = currentState.sonar?.isStreamer == true
+        val mix = if (isStream) currentState.sonarMix else "classic"
+
+        // Pause background polling briefly while a slider moves so old values
+        // cannot snap the thumb backwards mid-drag.
+        sonarDraggingUntil = System.currentTimeMillis() + if (commit) 500L else 1_200L
+
+        _audio.update { state ->
+            val sonar = state.sonar ?: return@update state
+            val updated = sonar.channels.map { ch ->
+                if (ch.id != channel) ch
+                else if (isStream && mix == "streaming") ch.copy(streamVolume = clamped)
+                else ch.copy(volume = clamped)
+            }
+            state.copy(sonar = sonar.copy(channels = updated))
+        }
+
+        val key = "vol:$channel:$mix"
+        sonarSliderJobs[key]?.cancel()
+        sonarSliderJobs[key] = viewModelScope.launch {
+            if (!commit) delay(120)
+            val result = repo.sendSonar(
+                buildJsonObject {
+                    put("op", "volume")
+                    put("channel", channel)
+                    put("mix", mix)
+                    put("value", clamped)
+                },
+            )
+            if (!result.ok) toast(result.message.ifBlank { "Sonar ses ayarı başarısız." })
+        }
+    }
+
+    fun sonarToggleMute(channel: String) {
+        val currentState = _audio.value
+        val isStream = currentState.sonar?.isStreamer == true
+        val mix = if (isStream) currentState.sonarMix else "classic"
+
+        _audio.update { state ->
+            val sonar = state.sonar ?: return@update state
+            val updated = sonar.channels.map { ch ->
+                if (ch.id != channel) ch
+                else if (isStream && mix == "streaming") ch.copy(streamMuted = !ch.streamMuted)
+                else ch.copy(muted = !ch.muted)
+            }
+            state.copy(sonar = sonar.copy(channels = updated))
+        }
+
+        viewModelScope.launch {
+            val result = repo.sendSonar(
+                buildJsonObject {
+                    put("op", "mute")
+                    put("channel", channel)
+                    put("mix", mix)
+                },
+            )
+            if (!result.ok) toast(result.message.ifBlank { "Sonar sessize alma başarısız." })
+            loadAudio()
+        }
+    }
+
+    fun sonarSetOutput(channel: String, deviceId: String) {
+        if (deviceId.isBlank() || _audio.value.switching != null) return
+        val mix = if (channel == "streaming") "streaming" else "monitoring"
+        viewModelScope.launch {
+            _audio.update { it.copy(switching = deviceId, error = null) }
+            val result = repo.sendSonar(
+                buildJsonObject {
+                    put("op", "output")
+                    put("channel", channel)
+                    put("mix", mix)
+                    put("target", deviceId)
+                },
+            )
+            _audio.update { it.copy(switching = null) }
+            if (result.ok) {
+                toast(result.message.ifBlank { "Sonar çıkışı değiştirildi" })
+                loadAudio()
+            } else {
+                toast(result.message.ifBlank { "Sonar çıkışı değiştirilemedi." })
+            }
+        }
+    }
+
+    fun sonarSetInput(deviceId: String) {
+        if (deviceId.isBlank() || _audio.value.switching != null) return
+        viewModelScope.launch {
+            _audio.update { it.copy(switching = deviceId, error = null) }
+            val result = repo.sendSonar(
+                buildJsonObject {
+                    put("op", "input")
+                    put("channel", "mic")
+                    put("target", deviceId)
+                },
+            )
+            _audio.update { it.copy(switching = null) }
+            if (result.ok) {
+                toast(result.message.ifBlank { "Mikrofon değiştirildi" })
+                loadAudio()
+            } else {
+                toast(result.message.ifBlank { "Mikrofon değiştirilemedi." })
+            }
+        }
+    }
+
+    fun sonarSetChatMix(balance: Int, commit: Boolean) {
+        val clamped = balance.coerceIn(-100, 100)
+        sonarDraggingUntil = System.currentTimeMillis() + if (commit) 500L else 1_200L
+        _audio.update { state ->
+            val sonar = state.sonar ?: return@update state
+            val mix = sonar.chatMix ?: return@update state
+            state.copy(sonar = sonar.copy(chatMix = mix.copy(balance = clamped)))
+        }
+        sonarSliderJobs["chatmix"]?.cancel()
+        sonarSliderJobs["chatmix"] = viewModelScope.launch {
+            if (!commit) delay(120)
+            val result = repo.sendSonar(
+                buildJsonObject {
+                    put("op", "chat_mix")
+                    put("value", clamped)
+                },
+            )
+            if (!result.ok) toast(result.message.ifBlank { "ChatMix güncellenemedi." })
+        }
+    }
+
+    fun sonarToggleMode() {
+        val current = _audio.value.sonar ?: return
+        val next = if (current.isStreamer) "classic" else "stream"
+        viewModelScope.launch {
+            val result = repo.sendSonar(
+                buildJsonObject {
+                    put("op", "mode")
+                    put("target", next)
+                },
+            )
+            if (result.ok) {
+                toast(result.message.ifBlank { "Sonar modu değiştirildi" })
+                loadAudio()
+            } else {
+                toast(result.message.ifBlank { "Sonar modu değiştirilemedi." })
+            }
+        }
+    }
+
+    fun sonarToggleStreamRoute(channel: String, enabled: Boolean) {
+        viewModelScope.launch {
+            val result = repo.sendSonar(
+                buildJsonObject {
+                    put("op", "stream_route")
+                    put("channel", channel)
+                    put("mix", "streaming")
+                    put("enabled", enabled)
+                },
+            )
+            if (result.ok) {
+                loadAudio()
+            } else {
+                toast(result.message.ifBlank { "Yayın yönlendirmesi güncellenemedi." })
+            }
+        }
+    }
+
+    fun sonarLoadPresets(channel: String) {
+        viewModelScope.launch {
+            _audio.update { it.copy(sonarPresetsLoading = true) }
+            val list = repo.fetchSonarPresets(channel)
+            _audio.update { state ->
+                state.copy(
+                    sonarPresetsLoading = false,
+                    sonarPresets = if (list != null) {
+                        state.sonarPresets + (channel to list)
+                    } else {
+                        state.sonarPresets
+                    },
+                )
+            }
+            if (list == null) toast("Sonar presetleri alınamadı.")
+        }
+    }
+
+    fun sonarSelectPreset(channel: String, presetId: String) {
+        viewModelScope.launch {
+            val result = repo.sendSonar(
+                buildJsonObject {
+                    put("op", "preset")
+                    put("channel", channel)
+                    put("target", presetId)
+                },
+            )
+            if (result.ok) {
+                toast(result.message.ifBlank { "Preset uygulandı" })
+                loadAudio()
+                sonarLoadPresets(channel)
+            } else {
+                toast(result.message.ifBlank { "Preset uygulanamadı." })
+            }
         }
     }
 

@@ -309,6 +309,49 @@ class DeckRepository {
         }
     }.getOrElse { ActionResult(false, it.message ?: "Sunucuya ulaşılamadı") }
 
+    /** SteelSeries Sonar state as reported by `/api/sonar`; null on transport failure. */
+    suspend fun fetchSonar(): SonarSnapshot? = runCatching {
+        request("/api/sonar").use { response ->
+            if (!response.isSuccessful) return@use null
+            val text = response.body?.string() ?: return@use null
+            runCatching {
+                json.decodeFromJsonElement(
+                    SonarSnapshot.serializer(),
+                    json.parseToJsonElement(text),
+                )
+            }.getOrNull()
+        }
+    }.getOrNull()
+
+    /** EQ/audio presets for one Sonar channel (`/api/sonar/presets?channel=...`). */
+    suspend fun fetchSonarPresets(channel: String): List<SonarPreset>? = runCatching {
+        val encoded = URLEncoder.encode(channel, "UTF-8")
+        request("/api/sonar/presets?channel=$encoded").use { response ->
+            if (!response.isSuccessful) return@use null
+            val text = response.body?.string() ?: return@use null
+            runCatching {
+                json.decodeFromJsonElement(
+                    SonarPresetsResponse.serializer(),
+                    json.parseToJsonElement(text),
+                ).presets
+            }.getOrNull()
+        }
+    }.getOrNull()
+
+    /** Sends one Sonar control operation to `POST /api/sonar`. */
+    suspend fun sendSonar(payload: JsonObject): ActionResult = runCatching {
+        request("/api/sonar", "POST", payload.toString().toRequestBody(JSON)).use { response ->
+            val text = response.body?.string().orEmpty()
+            if (response.code == 401) return ActionResult(false, "Token reddedildi")
+            val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+            ActionResult(
+                ok = obj?.get("ok")?.jsonPrimitive?.booleanOrNull ?: false,
+                message = obj?.get("message")?.jsonPrimitive?.contentOrNull
+                    ?: "Sunucu yanıt vermedi",
+            )
+        }
+    }.getOrElse { ActionResult(false, it.message ?: "Sunucuya ulaşılamadı") }
+
     /** Send an action over the socket, or fall back to HTTP when offline. */
     suspend fun action(payload: JsonObject): ActionResult {        val ws = socket
         if (ws == null) return postAction(payload)

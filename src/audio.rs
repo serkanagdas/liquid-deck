@@ -494,9 +494,9 @@ async fn platform_apply(op: &str, id: &str, value: u8) -> Result<String, String>
 
 #[cfg(target_os = "windows")]
 async fn platform_output_level() -> Option<(u8, bool)> {
-    // Endpoint volume is not read through Core Audio yet; the media page hides
-    // the readout when this returns None.
-    None
+    // When SteelSeries Sonar is running, report its master output level so the
+    // media page shows a live readout on Windows too.
+    crate::sonar::master_level().await
 }
 
 /// Core Audio through COM: `IMMDeviceEnumerator` lists the active render

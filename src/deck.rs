@@ -39,6 +39,7 @@ pub const ACTIONS: &[&str] = &[
     "sound",
     "obs",
     "audio",
+    "sonar",
     "board",
     "panel",
     "none",
@@ -65,6 +66,18 @@ pub const OBS_OPS: &[&str] = &[
 ];
 
 pub const AUDIO_OPS: &[&str] = &["output", "volume", "mute", "app_volume", "app_mute"];
+
+pub const SONAR_OPS: &[&str] = &[
+    "output",
+    "input",
+    "volume",
+    "volume_up",
+    "volume_down",
+    "mute",
+    "chat_mix",
+    "preset",
+    "mode",
+];
 
 pub const COLOR_PRESETS: &[&str] = &[
     "blue", "cyan", "violet", "pink", "green", "orange", "yellow", "red", "slate",
@@ -867,6 +880,15 @@ fn validate_button(board: &str, button: &Button) -> Result<(), String> {
                 ));
             }
         }
+        "sonar" => {
+            if !SONAR_OPS.contains(&button.value.as_str()) {
+                return Err(format!(
+                    "{}: unknown Sonar operation “{}”.",
+                    context(),
+                    button.value
+                ));
+            }
+        }
         "panel" => {
             if !PANELS.contains(&button.value.as_str()) {
                 return Err(format!("{}: unknown panel “{}”.", context(), button.value));
@@ -905,7 +927,7 @@ fn validate_button(board: &str, button: &Button) -> Result<(), String> {
 fn value_limit(action: &str) -> usize {
     match action {
         "url" => 2_048,
-        "obs" | "audio" | "panel" | "volume" | "media" | "launch" => 64,
+        "obs" | "audio" | "sonar" | "panel" | "volume" | "media" | "launch" => 64,
         "key" => 48,
         _ => 512,
     }
@@ -1257,6 +1279,21 @@ mod tests {
 
         config.boards[0].buttons[0].value = "media".to_string();
         assert!(config.normalize().is_ok());
+    }
+
+    #[test]
+    fn sonar_action_is_validated() {
+        let mut config = DeckConfig::default();
+        config.boards[0].buttons[0] = Button {
+            action: "sonar".to_string(),
+            value: "output".to_string(),
+            arg: "all:Arctis".to_string(),
+            ..Button::default()
+        };
+        assert!(config.normalize().is_ok());
+
+        config.boards[0].buttons[0].value = "invalid_op".to_string();
+        assert!(config.normalize().is_err());
     }
 
     #[test]

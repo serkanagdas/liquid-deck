@@ -20,7 +20,7 @@ use tokio::{process::Command, time::timeout};
 use crate::{
     audio,
     deck::{self, ObsSettings},
-    obs, sounds,
+    obs, sonar, sounds,
 };
 
 /// Actions advertised to the frontend (`GET /api/actions`, WS `hello`).
@@ -39,6 +39,7 @@ pub const ACTION_CATALOG: &[&str] = &[
     "sound",
     "obs",
     "audio",
+    "sonar",
 ];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -91,6 +92,19 @@ pub enum ActionRequest {
         #[serde(default)]
         value: Option<u8>,
     },
+    /// Control SteelSeries GG Sonar channels, outputs, ChatMix or presets.
+    Sonar {
+        #[serde(default)]
+        op: String,
+        #[serde(default)]
+        channel: String,
+        #[serde(default)]
+        target: String,
+        #[serde(default)]
+        mix: String,
+        #[serde(default)]
+        value: Option<i16>,
+    },
 }
 
 impl ActionRequest {
@@ -110,6 +124,7 @@ impl ActionRequest {
             Self::Sound { .. } => "sound",
             Self::Obs { .. } => "obs",
             Self::Audio { .. } => "audio",
+            Self::Sonar { .. } => "sonar",
         }
     }
 }
@@ -183,6 +198,13 @@ impl Executor {
                 obs::execute(&settings, &op, &target).await
             }
             ActionRequest::Audio { op, id, value } => audio::apply(&op, &id, value).await,
+            ActionRequest::Sonar {
+                op,
+                channel,
+                target,
+                mix,
+                value,
+            } => sonar::execute_action(&op, &channel, &target, &mix, value).await,
         };
 
         let duration_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;

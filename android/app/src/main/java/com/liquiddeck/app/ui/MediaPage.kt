@@ -20,13 +20,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.VolumeDown
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +55,7 @@ import com.liquiddeck.app.data.MediaSnapshot
 import com.liquiddeck.app.ui.theme.Blue
 import com.liquiddeck.app.ui.theme.CardRaised
 import com.liquiddeck.app.ui.theme.Cyan
+import com.liquiddeck.app.ui.theme.Green
 import com.liquiddeck.app.ui.theme.Ink
 import com.liquiddeck.app.ui.theme.Stroke
 import com.liquiddeck.app.ui.theme.TextMuted
@@ -67,10 +68,19 @@ fun MediaPage(ui: UiState, vm: DeckViewModel, audio: AudioUi) {
     val artUrl = remember(media?.artVersion, ui.host) {
         media?.artVersion?.takeIf { it > 0 }?.let(vm::artUrl)
     }
+    val sonar = audio.sonar?.takeIf { it.available }
     val output = audio.snapshot?.current
-    val outputVolume = output?.volume
-    val outputMuted = output?.muted == true
-    val supportsVolume = audio.snapshot?.supportsVolume == true
+    val outputDeviceName = remember(sonar, output) {
+        when {
+            sonar != null -> {
+                sonar.activeOutputName
+                    ?: sonar.channels.firstOrNull { it.id == "media" }?.deviceName
+                    ?: sonar.channels.firstOrNull { it.id == "game" }?.deviceName
+                    ?: if (sonar.activeOutputMixed) "Sonar · Karışık" else null
+            }
+            else -> output?.description?.takeIf { it.isNotBlank() }
+        }
+    }
 
     var tick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(media?.playing, media?.title) {
@@ -145,22 +155,17 @@ fun MediaPage(ui: UiState, vm: DeckViewModel, audio: AudioUi) {
                         mainSize = if (compact) 58 else 72,
                         sideSize = if (compact) 46 else 56,
                         onCommand = vm::mediaCommand,
+                        modifier = Modifier.fillMaxWidth(),
                     )
 
-                    if (!compact) {
-                        Spacer(Modifier.height(18.dp))
-                        VolumeBar(
-                            onDown = { vm.volumeStep("down") },
-                            onUp = { vm.volumeStep("up") },
-                            volume = outputVolume,
-                            muted = outputMuted,
-                            supported = supportsVolume,
-                        )
-                    }
+                    Spacer(Modifier.height(if (compact) 12.dp else 20.dp))
 
-                    Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
-
-                    SourceLine(media = media, hasMedia = hasMedia)
+                    SourceLine(
+                        media = media,
+                        hasMedia = hasMedia,
+                        outputDevice = outputDeviceName,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         } else {
@@ -208,21 +213,21 @@ fun MediaPage(ui: UiState, vm: DeckViewModel, audio: AudioUi) {
                     mainSize = 78,
                     sideSize = 56,
                     onCommand = vm::mediaCommand,
+                    modifier = Modifier
+                        .widthIn(max = 420.dp)
+                        .fillMaxWidth(),
                 )
 
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(24.dp))
 
-                VolumeBar(
-                    onDown = { vm.volumeStep("down") },
-                    onUp = { vm.volumeStep("up") },
-                    volume = outputVolume,
-                    muted = outputMuted,
-                    supported = supportsVolume,
+                SourceLine(
+                    media = media,
+                    hasMedia = hasMedia,
+                    outputDevice = outputDeviceName,
+                    modifier = Modifier
+                        .widthIn(max = 420.dp)
+                        .fillMaxWidth(),
                 )
-
-                Spacer(Modifier.height(10.dp))
-
-                SourceLine(media = media, hasMedia = hasMedia)
 
                 Spacer(Modifier.height(12.dp))
             }
@@ -332,10 +337,12 @@ private fun TransportControls(
     mainSize: Int,
     sideSize: Int,
     onCommand: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
     ) {
         RoundControl(
             icon = Icons.Rounded.SkipPrevious,
@@ -377,60 +384,66 @@ private fun TransportControls(
 }
 
 @Composable
-private fun VolumeBar(
-    onDown: () -> Unit,
-    onUp: () -> Unit,
-    volume: Int? = null,
-    muted: Boolean = false,
-    supported: Boolean = false,
+private fun SourceLine(
+    media: MediaSnapshot?,
+    hasMedia: Boolean,
+    outputDevice: String?,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
-            .widthIn(max = 420.dp)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(CardRaised.copy(alpha = 0.6f))
-            .border(1.dp, Stroke, RoundedCornerShape(20.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        IconButton(onClick = onDown) {
-            Icon(Icons.Rounded.VolumeDown, "Sesi azalt", tint = TextMuted)
+        Row(
+            modifier = Modifier.weight(1f, fill = false),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (hasMedia) Cyan else TextMuted.copy(alpha = 0.4f)),
+            )
+            Text(
+                if (hasMedia) (media?.app?.ifBlank { "Medya" } ?: "Medya") else "Kaynak bekleniyor",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Text(
-            when {
-                !supported || volume == null -> "PC ses seviyesi"
-                muted -> "PC sesi · Sessiz"
-                else -> "PC sesi · %$volume"
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextMuted,
-        )
-        IconButton(onClick = onUp) {
-            Icon(Icons.Rounded.VolumeUp, "Sesi artır", tint = TextMuted)
-        }
-    }
-}
 
-@Composable
-private fun SourceLine(media: MediaSnapshot?, hasMedia: Boolean) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(
-            Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(if (hasMedia) Cyan else TextMuted.copy(alpha = 0.4f)),
-        )
-        Text(
-            if (hasMedia) (media?.app?.ifBlank { "Medya" } ?: "Medya") else "Kaynak bekleniyor",
-            style = MaterialTheme.typography.labelSmall,
-            color = TextMuted,
-            maxLines = 1,
-        )
+        if (!outputDevice.isNullOrBlank()) {
+            val isHeadset = remember(outputDevice) {
+                val lower = outputDevice.lowercase()
+                listOf("headset", "headphone", "arctis", "kulaklık", "buds", "airpods")
+                    .any { it in lower }
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1.6f, fill = false)
+                    .padding(start = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End),
+            ) {
+                Icon(
+                    imageVector = if (isHeadset) Icons.Rounded.Headphones else Icons.Rounded.Speaker,
+                    contentDescription = "Ses çıkışı",
+                    tint = Green,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = outputDevice,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

@@ -15,6 +15,7 @@ mod media;
 mod metrics;
 mod obs;
 mod pawn;
+mod sonar;
 mod sounds;
 #[cfg(windows)]
 mod startup;
@@ -329,6 +330,8 @@ async fn run(
         .route("/api/config/reset", post(config_reset_handler))
         .route("/api/state", post(state_handler))
         .route("/api/audio", get(audio_handler).post(audio_action_handler))
+        .route("/api/sonar", get(sonar_handler).post(sonar_action_handler))
+        .route("/api/sonar/presets", get(sonar_presets_handler))
         .route("/api/volume", get(volume_handler))
         .route("/api/sounds", get(sounds_handler))
         .route("/api/sound", get(sound_file_handler))
@@ -711,6 +714,71 @@ async fn audio_action_handler(
 
     state.activity.store(now_secs(), Ordering::Relaxed);
     match audio::apply(&request.op, &request.id, request.value).await {
+        Ok(message) => Json(json!({ "ok": true, "message": message })).into_response(),
+        Err(message) => Json(json!({ "ok": false, "message": message })).into_response(),
+    }
+}
+
+async fn sonar_handler(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    if !state.authorized(&headers, query.get("token").map(String::as_str)) {
+        return unauthorized();
+    }
+    Json(sonar::snapshot().await).into_response()
+}
+
+async fn sonar_presets_handler(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    if !state.authorized(&headers, query.get("token").map(String::as_str)) {
+        return unauthorized();
+    }
+    let channel = query.get("channel").cloned();
+    let force_refresh = query
+        .get("refresh")
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    match sonar::presets(channel, force_refresh).await {
+        Ok(presets) => Json(json!({
+            "ok": true,
+            "available": true,
+            "presets": presets,
+        }))
+        .into_response(),
+        Err(message) => Json(json!({
+            "ok": false,
+            "available": false,
+            "message": message,
+            "presets": [],
+        }))
+        .into_response(),
+    }
+}
+
+async fn sonar_action_handler(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    Json(request): Json<sonar::SonarRequest>,
+) -> Response {
+    if !state.authorized(&headers, query.get("token").map(String::as_str)) {
+        return unauthorized();
+    }
+
+    if !state.allow_action().await {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "ok": false, "message": "Action rate limit exceeded." })),
+        )
+            .into_response();
+    }
+
+    state.activity.store(now_secs(), Ordering::Relaxed);
+    match sonar::apply(request).await {
         Ok(message) => Json(json!({ "ok": true, "message": message })).into_response(),
         Err(message) => Json(json!({ "ok": false, "message": message })).into_response(),
     }

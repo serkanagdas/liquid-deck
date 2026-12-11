@@ -751,6 +751,17 @@ mod platform {
         playerctl(&full)
     }
 
+    fn playerctl(args: &[&str]) -> Option<String> {
+        let output = std::process::Command::new("playerctl")
+            .args(args)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -811,17 +822,6 @@ mod platform {
             let players = [candidate("spotify", true)];
             assert_eq!(choose_player(&players, "firefox", &[]), "spotify");
         }
-    }
-
-    fn playerctl(args: &[&str]) -> Option<String> {
-        let output = std::process::Command::new("playerctl")
-            .args(args)
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 }
 
