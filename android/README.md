@@ -122,8 +122,12 @@ For a smaller, non-debuggable build, open the project in Android Studio and use
    cargo run --release -- --lan --token "gizli-sifreniz"
    ```
 
-2. Open the app. Enter the PC address and port, for example
-   `192.168.1.50:8787`, plus the token if you set one.
+2. Open the app. With `--lan` the server also announces itself over
+   mDNS/DNS-SD as `_robin._tcp` (`Robin-<hostname>`), so the app finds the
+   PC by name and follows its DHCP address across reboots and OS switches —
+   no address entry needed when the server has no token (or the token is
+   already saved). Manual entry still works and is never overridden while
+   a connection is live.
 3. The app verifies `/api/health` and `/api/auth`, then opens
    `ws://<host>/ws?token=...`.
 

@@ -1,5 +1,8 @@
 package com.liquiddeck.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -31,6 +34,14 @@ import com.liquiddeck.app.ui.theme.LiquidDeckTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android 13+ gates NSD/mDNS discovery behind Nearby Wi-Fi devices.
+        // Denying it only disables auto-discovery; a manual address still works.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES), 0)
+        }
         enableEdgeToEdge()
         window.enterDeckFullscreen()
         setContent {

@@ -10,6 +10,7 @@ mod actions;
 mod audio;
 mod cpu_temp;
 mod deck;
+mod discovery;
 mod gpu;
 mod media;
 mod metrics;
@@ -79,6 +80,9 @@ struct Config {
     ping_target: String,
     sample_ms: u64,
     idle_ms: u64,
+    /// Announce `_robin._tcp` over mDNS so the phone can find this host
+    /// without a remembered IP (only when bound to a LAN address).
+    mdns: bool,
 }
 
 #[derive(Clone)]
@@ -349,12 +353,30 @@ async fn run(
         .local_addr()
         .map_err(|error| format!("cannot read local address: {error}"))?;
 
-    print_banner(&config, local).await;
+    // Announce ourselves over mDNS when the phone can actually reach us, so
+    // it never depends on the DHCP address surviving a reboot/OS switch.
+    let advertisement = if config.mdns && !local.ip().is_loopback() {
+        let advertised_ip = if local.ip().is_unspecified() {
+            lan_ip().await
+        } else {
+            Some(local.ip())
+        };
+        advertised_ip.and_then(|ip| discovery::Advertisement::start(local, ip, VERSION))
+    } else {
+        None
+    };
+
+    print_banner(
+        &config,
+        local,
+        advertisement.as_ref().map(|ad| ad.label.as_str()),
+    )
+    .await;
     if let Some(ready) = ready {
         let _ = ready.send(());
     }
 
-    axum::serve(listener, app)
+    let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {},
@@ -362,7 +384,12 @@ async fn run(
             }
         })
         .await
-        .map_err(|error| format!("server error: {error}"))?;
+        .map_err(|error| format!("server error: {error}"));
+
+    if let Some(advertisement) = advertisement {
+        advertisement.shutdown();
+    }
+    serve_result?;
 
     println!("\n  Robin stopped.");
     Ok(())
@@ -1361,6 +1388,14 @@ fn parse_config() -> Result<Config, String> {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(5_000);
+    let mut mdns = !env::var("LIQUID_DECK_MDNS")
+        .map(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "off" | "0" | "false" | "no"
+            )
+        })
+        .unwrap_or(false);
 
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -1408,6 +1443,7 @@ fn parse_config() -> Result<Config, String> {
                 no_sounds = true;
                 sounds = None;
             }
+            "--no-mdns" => mdns = false,
             "--ping" => {
                 ping_target = args.next().ok_or("--ping requires host:port")?;
             }
@@ -1477,6 +1513,7 @@ fn parse_config() -> Result<Config, String> {
         ping_target,
         sample_ms: sample_ms.clamp(250, 10_000),
         idle_ms: idle_ms.clamp(1_000, 60_000),
+        mdns,
     })
 }
 
@@ -1503,6 +1540,7 @@ OPTIONS:
   --data <DIR>        Data directory for config, state and sounds
   --sounds <DIR>      Soundboard directory (default <data>/sounds)
   --no-sounds         Disable the soundboard
+  --no-mdns           Do not announce _robin._tcp over mDNS (phone uses its saved IP)
   --ping <HOST:PORT>  TCP ping target (default 1.1.1.1:443)
   -h, --help          Show this help
   -V, --version       Show the version
@@ -1511,7 +1549,7 @@ ENVIRONMENT:
   LIQUID_DECK_BIND, LIQUID_DECK_PORT, LIQUID_DECK_TOKEN,
   LIQUID_DECK_SCRIPTS, LIQUID_DECK_PING_TARGET,
   LIQUID_DECK_CONFIG, LIQUID_DECK_DATA, LIQUID_DECK_SOUNDS,
-  LIQUID_DECK_INTERVAL_MS, LIQUID_DECK_IDLE_MS,
+  LIQUID_DECK_INTERVAL_MS, LIQUID_DECK_IDLE_MS, LIQUID_DECK_MDNS=off,
   LIQUID_DECK_LAUNCH_<TARGET>, LIQUID_DECK_GAME_MODE_ON,
   LIQUID_DECK_GAME_MODE_OFF
 
@@ -1526,7 +1564,7 @@ EXAMPLES:
     );
 }
 
-async fn print_banner(config: &Config, local: SocketAddr) {
+async fn print_banner(config: &Config, local: SocketAddr, mdns_label: Option<&str>) {
     let port = local.port();
     println!();
     println!("  Robin v{VERSION}");
@@ -1536,6 +1574,9 @@ async fn print_banner(config: &Config, local: SocketAddr) {
         println!("  Listen   http://{local}");
         if let Some(lan) = lan_hint(port).await {
             println!("  Network  {lan}");
+        }
+        if let Some(label) = mdns_label {
+            println!("  Discover mDNS {label}");
         }
     }
     println!(
@@ -1577,16 +1618,21 @@ async fn print_banner(config: &Config, local: SocketAddr) {
     println!();
 }
 
-async fn lan_hint(port: u16) -> Option<String> {
+/// The LAN address that would be used to reach the default route. A UDP
+/// connect only selects a route; it does not send any packet.
+async fn lan_ip() -> Option<IpAddr> {
     let socket = tokio::net::UdpSocket::bind("0.0.0.0:0").await.ok()?;
-    // UDP connect only selects a route; it does not send any packet.
     socket.connect("8.8.8.8:80").await.ok()?;
     let ip = socket.local_addr().ok()?.ip();
     if ip.is_unspecified() || ip.is_loopback() {
         None
     } else {
-        Some(format!("http://{ip}:{port}"))
+        Some(ip)
     }
+}
+
+async fn lan_hint(port: u16) -> Option<String> {
+    lan_ip().await.map(|ip| format!("http://{ip}:{port}"))
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {

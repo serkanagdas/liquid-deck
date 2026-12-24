@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.liquiddeck.app.data.Board
@@ -54,6 +56,16 @@ import com.liquiddeck.app.ui.theme.Cyan
 import com.liquiddeck.app.ui.theme.Stroke
 import com.liquiddeck.app.ui.theme.TextMuted
 import com.liquiddeck.app.ui.theme.TextPrimary
+
+// The deck shares the 16 dp gutter of the board tabs and the dock card, so the
+// grid, chips and dock line up on both edges. Rows use the free height down to
+// the dock, growing from 114 dp to 150 dp; past that the grid scrolls.
+private val DeckGridSideInset = 16.dp
+private val DeckGridTopInset = 4.dp
+private val DeckGridBottomInset = 4.dp
+private val DeckGridSpacing = 8.dp
+private val DeckKeyMinHeight = 114.dp
+private val DeckKeyMaxHeight = 150.dp
 
 @Composable
 fun DeckPage(ui: UiState, vm: DeckViewModel) {
@@ -92,39 +104,64 @@ fun DeckPage(ui: UiState, vm: DeckViewModel) {
         } else {
             val columns = board.columns.coerceIn(2, 8)
             val showSubtitles = ui.config?.settings?.showSubtitles ?: true
+            val rows = remember(board.buttons, ui.editMode, columns) {
+                deckRowCount(board.buttons, columns, ui.editMode)
+            }
 
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(
-                    items = board.buttons,
-                    key = { it.id },
-                    span = { button -> GridItemSpan(button.span.coerceIn(1, columns)) },
-                ) { button ->
-                    DeckKey(
-                        button = button,
-                        active = ui.isActive(board.id, button.id),
-                        busy = "${board.id}/${button.id}" in ui.busyButtons,
-                        showSubtitle = showSubtitles,
-                        editing = ui.editMode,
-                        onPress = {
-                            if (ui.editMode) {
-                                vm.editKey(board.id, button)
-                            } else {
-                                vm.press(board, button)
-                            }
-                        },
-                        onEdit = { vm.editKey(board.id, button) },
-                    )
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Grow the keys until the last row meets the dock; the deck
+                // used to end 18 dp above it as a fixed 114 dp grid and left a
+                // blank band on short landscape panels. A board that needs
+                // more rows than fit keeps the 114 dp keys and scrolls.
+                val gaps = DeckGridSpacing * (rows - 1).coerceAtLeast(0)
+                val room = maxHeight - DeckGridTopInset - DeckGridBottomInset - gaps
+                val keyHeight = if (rows > 0) {
+                    (room / rows).coerceIn(DeckKeyMinHeight, DeckKeyMaxHeight)
+                } else {
+                    DeckKeyMinHeight
                 }
+                // Short boards would otherwise pin their one row to the top.
+                val slack = (room - keyHeight * rows).coerceAtLeast(0.dp) / 2
 
-                if (ui.editMode) {
-                    item(key = "__add-key") {
-                        AddKeyTile(onClick = { vm.editKey(board.id, null) })
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = DeckGridSideInset,
+                        end = DeckGridSideInset,
+                        top = DeckGridTopInset + slack,
+                        bottom = DeckGridBottomInset + slack,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(DeckGridSpacing),
+                    verticalArrangement = Arrangement.spacedBy(DeckGridSpacing),
+                ) {
+                    items(
+                        items = board.buttons,
+                        key = { it.id },
+                        span = { button -> GridItemSpan(button.span.coerceIn(1, columns)) },
+                    ) { button ->
+                        DeckKey(
+                            button = button,
+                            height = keyHeight,
+                            active = ui.isActive(board.id, button.id),
+                            busy = "${board.id}/${button.id}" in ui.busyButtons,
+                            showSubtitle = showSubtitles,
+                            editing = ui.editMode,
+                            onPress = {
+                                if (ui.editMode) {
+                                    vm.editKey(board.id, button)
+                                } else {
+                                    vm.press(board, button)
+                                }
+                            },
+                            onEdit = { vm.editKey(board.id, button) },
+                        )
+                    }
+
+                    if (ui.editMode) {
+                        item(key = "__add-key") {
+                            AddKeyTile(height = keyHeight, onClick = { vm.editKey(board.id, null) })
+                        }
                     }
                 }
             }
@@ -145,12 +182,12 @@ fun DeckPage(ui: UiState, vm: DeckViewModel) {
 }
 
 @Composable
-private fun AddKeyTile(onClick: () -> Unit) {
+private fun AddKeyTile(height: Dp, onClick: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(114.dp)
+            .height(height)
             .clip(shape)
             .background(Cyan.copy(alpha = 0.05f))
             .border(1.dp, Cyan.copy(alpha = 0.35f), shape)
@@ -186,7 +223,7 @@ private fun BoardTabs(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(end = 12.dp),
+            .padding(end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LazyRow(
@@ -266,6 +303,7 @@ private fun BoardTabs(
 @Composable
 private fun DeckKey(
     button: DeckButton,
+    height: Dp,
     active: Boolean,
     busy: Boolean,
     showSubtitle: Boolean,
@@ -286,7 +324,7 @@ private fun DeckKey(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(114.dp)
+            .height(height)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -402,4 +440,31 @@ private fun DeckIcon(button: DeckButton, active: Boolean, accent: Color) {
             modifier = Modifier.size(25.dp),
         )
     }
+}
+
+/**
+ * Rows the grid will occupy, honouring per-button spans, so the keys can be
+ * sized to the space between the board tabs and the dock.
+ */
+private fun deckRowCount(buttons: List<DeckButton>, columns: Int, extraTile: Boolean): Int {
+    var rows = 0
+    var used = 0
+
+    fun place(span: Int) {
+        val width = span.coerceIn(1, columns)
+        if (used > 0 && used + width > columns) {
+            rows += 1
+            used = 0
+        }
+        used += width
+        if (used >= columns) {
+            rows += 1
+            used = 0
+        }
+    }
+
+    buttons.forEach { place(it.span) }
+    if (extraTile) place(1)
+    if (used > 0) rows += 1
+    return rows
 }

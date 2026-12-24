@@ -119,6 +119,8 @@ fun MainShell(ui: UiState, vm: DeckViewModel) {
                         hapticsEnabled = ui.haptics,
                         onRefresh = vm::refreshAudio,
                         onSelect = vm::selectAudio,
+                        onAudioVolume = vm::setAudioVolume,
+                        onToggleAudioMute = vm::toggleAudioMute,
                         sonarCallbacks = remember(vm) {
                             SonarCallbacks(
                                 onSetMix = vm::sonarSetMix,

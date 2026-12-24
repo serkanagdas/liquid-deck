@@ -12,6 +12,7 @@ import com.liquiddeck.app.data.DeckConfig
 import com.liquiddeck.app.data.DeckRepository
 import com.liquiddeck.app.data.DeckState
 import com.liquiddeck.app.data.MediaSnapshot
+import com.liquiddeck.app.data.MdnsDiscovery
 import com.liquiddeck.app.data.Metrics
 import com.liquiddeck.app.data.ServerEvent
 import com.liquiddeck.app.data.SettingsStore
@@ -87,6 +88,7 @@ data class AudioUi(
 class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = DeckRepository()
     private val store = SettingsStore(application)
+    private val discovery = MdnsDiscovery(application)
 
     private val _ui = MutableStateFlow(UiState())
     val ui = _ui.asStateFlow()
@@ -101,6 +103,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     val audio = _audio.asStateFlow()
     private var audioJob: Job? = null
     private val sonarSliderJobs = mutableMapOf<String, Job>()
+    private var audioVolumeJob: Job? = null
     @Volatile private var sonarDraggingUntil = 0L
 
     init {
@@ -126,6 +129,44 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             if (saved.host.isNotBlank()) {
                 repo.start(saved.host, saved.token)
             }
+            // The saved address may be stale (DHCP renumbering, OS switch on
+            // a dual-boot PC). Discovery runs alongside the saved address and
+            // takes over only while we are not connected — see below.
+            discovery.start(::onServiceDiscovered)
+        }
+    }
+
+    /**
+     * An mDNS announcement (`_robin._tcp`) resolved to `hostPort`. Switches
+     * to it only when nothing is connected and the announced address answers
+     * a probe with the current token, so a stale saved IP heals itself on
+     * launch while a working connection is never hijacked mid-session.
+     */
+    private fun onServiceDiscovered(hostPort: String) {
+        viewModelScope.launch {
+            val current = _ui.value
+            if (current.connection is Connection.Online) return@launch
+            if (hostPort == current.host) return@launch
+            val token = current.token.takeIf { it.isNotBlank() }
+            val probe = DeckRepository.probe(hostPort, token)
+            if (!probe.ok) return@launch
+            store.saveHost(hostPort)
+            _ui.update {
+                it.copy(
+                    host = hostPort,
+                    configured = true,
+                    connecting = false,
+                    error = null,
+                    metrics = null,
+                    config = null,
+                    deckState = DeckState(),
+                    activeBoardId = "",
+                    serverVersion = probe.version.orEmpty(),
+                )
+            }
+            _audio.value = AudioUi()
+            repo.start(hostPort, token)
+            toast("Sunucu bulundu: $hostPort")
         }
     }
 
@@ -596,6 +637,51 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Main (default) sink volume for the non-Sonar fallback page. */
+    fun setAudioVolume(volume: Int, commit: Boolean) {
+        val clamped = volume.coerceIn(0, 100)
+        val snapshot = _audio.value.snapshot ?: return
+        if (!snapshot.supportsVolume) return
+        val device = snapshot.current ?: return
+        sonarDraggingUntil = System.currentTimeMillis() + if (commit) 500L else 1_200L
+        _audio.update { current ->
+            val snap = current.snapshot ?: return@update current
+            current.copy(
+                snapshot = snap.copy(
+                    devices = snap.devices.map { existing ->
+                        if (existing.id == device.id) {
+                            existing.copy(volume = clamped, muted = false)
+                        } else {
+                            existing
+                        }
+                    },
+                ),
+            )
+        }
+        audioVolumeJob?.cancel()
+        audioVolumeJob = viewModelScope.launch {
+            if (!commit) delay(120)
+            val result = repo.setAudioVolume(device.id, clamped)
+            if (!result.ok) toast(result.message.ifBlank { "Ses düzeyi değiştirilemedi." })
+            if (commit) loadAudio()
+        }
+    }
+
+    /** Toggles the default sink's mute on the non-Sonar fallback page. */
+    fun toggleAudioMute() {
+        val snapshot = _audio.value.snapshot ?: return
+        if (!snapshot.supportsVolume) return
+        val device = snapshot.current ?: return
+        viewModelScope.launch {
+            val result = repo.toggleAudioMute(device.id)
+            if (!result.ok) {
+                toast(result.message.ifBlank { "Sessize alma değiştirilemedi." })
+                return@launch
+            }
+            loadAudio()
+        }
+    }
+
     private suspend fun loadAudio() {
         if (_audio.value.loading) return
         if (System.currentTimeMillis() < sonarDraggingUntil) return
@@ -894,6 +980,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        discovery.stop()
         repo.shutdown()
         super.onCleared()
     }

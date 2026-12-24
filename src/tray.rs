@@ -513,6 +513,7 @@ mod tests {
             ping_target: "1.1.1.1:443".into(),
             sample_ms: 2000,
             idle_ms: 5000,
+            mdns: true,
         };
         assert_eq!(
             panel_url(&config),
