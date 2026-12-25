@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -105,6 +107,9 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private val sonarSliderJobs = mutableMapOf<String, Job>()
     private var audioVolumeJob: Job? = null
     @Volatile private var sonarDraggingUntil = 0L
+    private val discoveryMutex = Mutex()
+    private var autoTargetHost: String? = null
+    private var autoTargetAt = 0L
 
     init {
         viewModelScope.launch {
@@ -113,6 +118,9 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.connection.collect { connection ->
                 _ui.update { it.copy(connection = connection) }
+                if (connection is Connection.Offline) {
+                    discovery.onConnectionLost()
+                }
             }
         }
         viewModelScope.launch {
@@ -132,8 +140,16 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             // The saved address may be stale (DHCP renumbering, OS switch on
             // a dual-boot PC). Discovery runs alongside the saved address and
             // takes over only while we are not connected — see below.
-            discovery.start(::onServiceDiscovered)
+            discovery.start(
+                shouldResolve = { repo.connection.value !is Connection.Online },
+                onFound = ::onServiceDiscovered,
+            )
         }
+    }
+
+    /** The runtime NSD permission was just granted; retry discovery now. */
+    fun onDiscoveryPermissionGranted() {
+        discovery.refresh()
     }
 
     /**
@@ -144,31 +160,47 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun onServiceDiscovered(hostPort: String) {
         viewModelScope.launch {
-            val current = _ui.value
-            if (current.connection is Connection.Online) return@launch
-            if (hostPort == current.host) return@launch
-            val token = current.token.takeIf { it.isNotBlank() }
-            val probe = DeckRepository.probe(hostPort, token)
-            if (!probe.ok) return@launch
-            store.saveHost(hostPort)
-            _ui.update {
-                it.copy(
-                    host = hostPort,
-                    configured = true,
-                    connecting = false,
-                    error = null,
-                    metrics = null,
-                    config = null,
-                    deckState = DeckState(),
-                    activeBoardId = "",
-                    serverVersion = probe.version.orEmpty(),
-                )
+            discoveryMutex.withLock {
+                val current = _ui.value
+                if (repo.connection.value is Connection.Online) return@withLock
+                if (hostKey(hostPort) == hostKey(current.host)) return@withLock
+                // Give an address we just picked a moment to finish connecting
+                // instead of hopping to another announcement mid-handshake.
+                if (current.host == autoTargetHost &&
+                    System.currentTimeMillis() - autoTargetAt < AUTO_SWITCH_GRACE_MS
+                ) {
+                    return@withLock
+                }
+                val token = current.token.takeIf { it.isNotBlank() }
+                val probe = DeckRepository.probe(hostPort, token)
+                if (!probe.ok) return@withLock
+                // The saved host may have connected while the probe was in flight.
+                if (repo.connection.value is Connection.Online) return@withLock
+                store.saveHost(hostPort)
+                autoTargetHost = hostPort
+                autoTargetAt = System.currentTimeMillis()
+                _ui.update {
+                    it.copy(
+                        host = hostPort,
+                        configured = true,
+                        connecting = false,
+                        error = null,
+                        metrics = null,
+                        config = null,
+                        deckState = DeckState(),
+                        activeBoardId = "",
+                        serverVersion = probe.version.orEmpty(),
+                    )
+                }
+                _audio.value = AudioUi()
+                repo.start(hostPort, token)
+                toast("Sunucu bulundu: $hostPort")
             }
-            _audio.value = AudioUi()
-            repo.start(hostPort, token)
-            toast("Sunucu bulundu: $hostPort")
         }
     }
+
+    private fun hostKey(host: String): String =
+        DeckRepository.baseUrlOf(host).trimEnd('/').lowercase()
 
     // -----------------------------------------------------------------------
     // Connection
@@ -977,6 +1009,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         const val AUDIO_REFRESH_MS = 4_000L
+        const val AUTO_SWITCH_GRACE_MS = 12_000L
     }
 
     override fun onCleared() {

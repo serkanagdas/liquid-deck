@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.liquiddeck.app.ui.ConnectScreen
@@ -40,7 +41,7 @@ class MainActivity : ComponentActivity() {
             checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES), 0)
+            requestPermissions(arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES), REQUEST_NEARBY_WIFI)
         }
         enableEdgeToEdge()
         window.enterDeckFullscreen()
@@ -48,6 +49,20 @@ class MainActivity : ComponentActivity() {
             LiquidDeckTheme {
                 DeckApp()
             }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NEARBY_WIFI &&
+            grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        ) {
+            ViewModelProvider(this)[DeckViewModel::class.java]
+                .onDiscoveryPermissionGranted()
         }
     }
 
@@ -107,5 +122,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private companion object {
+        const val REQUEST_NEARBY_WIFI = 0
     }
 }
