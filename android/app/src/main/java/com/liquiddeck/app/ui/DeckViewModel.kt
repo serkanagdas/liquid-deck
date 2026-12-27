@@ -152,6 +152,13 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         discovery.refresh()
     }
 
+    /** Trigger a fresh discovery scan if the app returns to foreground while offline. */
+    fun onAppResumed() {
+        if (repo.connection.value !is Connection.Online) {
+            discovery.onConnectionLost()
+        }
+    }
+
     /**
      * An mDNS announcement (`_robin._tcp`) resolved to `hostPort`. Switches
      * to it only when nothing is connected and the announced address answers
@@ -243,8 +250,12 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
     fun reconnect() {
         val current = _ui.value
-        if (current.host.isBlank()) return
-        repo.start(current.host, current.token)
+        if (current.host.isNotBlank()) {
+            repo.start(current.host, current.token)
+        }
+        if (repo.connection.value !is Connection.Online) {
+            discovery.refresh()
+        }
         toast("Yeniden bağlanılıyor…")
     }
 

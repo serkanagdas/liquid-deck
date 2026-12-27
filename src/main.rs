@@ -355,13 +355,10 @@ async fn run(
 
     // Announce ourselves over mDNS when the phone can actually reach us, so
     // it never depends on the DHCP address surviving a reboot/OS switch.
+    // Starting unconditionally with addr_auto avoids missing mDNS when the
+    // server launches at OS login before DHCP finishes.
     let advertisement = if config.mdns && !local.ip().is_loopback() {
-        let advertised_ip = if local.ip().is_unspecified() {
-            lan_ip().await
-        } else {
-            Some(local.ip())
-        };
-        advertised_ip.and_then(|ip| discovery::Advertisement::start(local, ip, VERSION))
+        discovery::Advertisement::start(local, VERSION)
     } else {
         None
     };

@@ -331,7 +331,11 @@ class MdnsDiscovery(context: Context) {
                 override fun onServiceUpdated(updated: NsdServiceInfo) {
                     handler.post {
                         if (token != resolveToken) return@post
-                        finishResolve(token, updated.toHostPort())
+                        // Android 14+ may fire an initial update before the
+                        // A/AAAA records arrive; wait for a usable address
+                        // instead of unregistering the callback prematurely.
+                        val hostPort = updated.toHostPort() ?: return@post
+                        finishResolve(token, hostPort)
                     }
                 }
 
@@ -438,29 +442,36 @@ class MdnsDiscovery(context: Context) {
     }
 
     private fun NsdServiceInfo.toHostPort(): String? {
-        val address = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            hostAddresses.firstOrNull { it is Inet4Address }
-                ?: hostAddresses.firstOrNull { it is Inet6Address }
-                ?: hostAddresses.firstOrNull()
+        val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            hostAddresses
         } else {
             @Suppress("DEPRECATION")
-            host
+            listOfNotNull(host)
+        }
+        val address = addresses.firstOrNull {
+            it is Inet4Address && !it.isLoopbackAddress && !it.isAnyLocalAddress
+        } ?: addresses.firstOrNull {
+            it is Inet6Address &&
+                !it.isLoopbackAddress &&
+                !it.isAnyLocalAddress &&
+                !it.isLinkLocalAddress
         } ?: return null
         if (port <= 0) return null
+        val hostText = address.hostAddress?.substringBefore('%') ?: return null
         return when (address) {
-            is Inet6Address -> "[${address.hostAddress?.substringBefore('%')}]:$port"
-            else -> "${address.hostAddress}:$port"
+            is Inet6Address -> "[$hostText]:$port"
+            else -> "$hostText:$port"
         }
     }
 
     private companion object {
         const val TAG = "RobinDiscovery"
         const val SERVICE_TYPE = "_robin._tcp."
-        const val PERIODIC_MS = 30_000L
+        const val PERIODIC_MS = 15_000L
         const val RESTART_GAP_MS = 750L
         const val RECOVER_DELAY_MS = 500L
         const val RESOLVE_TIMEOUT_MS = 5_000L
         const val RESOLVE_COOLDOWN_MS = 1_500L
-        const val MIN_REFRESH_INTERVAL_MS = 10_000L
+        const val MIN_REFRESH_INTERVAL_MS = 5_000L
     }
 }
